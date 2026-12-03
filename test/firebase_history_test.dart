@@ -79,7 +79,7 @@ void main() {
   );
 
   test(
-    'demo and Firebase histories stay separate across switches and stale requests',
+    'empty production history stays empty until Firebase history arrives',
     () async {
       final service = PendingHistoryService();
       final provider = SensorProvider(
@@ -87,20 +87,11 @@ void main() {
         initialEsp32Url: '',
       );
       addTearDown(provider.dispose);
-      expect(provider.isDemoMode, isTrue);
-      expect(provider.history, isNotEmpty);
-      provider.toggleDemoMode(false);
       expect(provider.history, isEmpty);
       expect(provider.currentData.hasValidTds, isFalse);
       expect(provider.isHistoryLoading, isTrue);
-      provider.toggleDemoMode(true);
-      final demo = provider.history;
-      service.pending.first.complete([SensorData.fromJson(readingJson())]);
-      await Future<void>.delayed(Duration.zero);
-      expect(identical(provider.history, demo), isTrue);
-      provider.toggleDemoMode(false);
       final production = SensorData.fromJson(readingJson(tds: 812));
-      service.pending.last.complete([production]);
+      service.pending.single.complete([production]);
       await Future<void>.delayed(Duration.zero);
       expect(provider.history, [production]);
       expect(provider.historyError, isNull);
@@ -124,7 +115,6 @@ void main() {
       );
       final provider = SensorProvider(
         firebaseService: service,
-        initialDemoMode: false,
         initialEsp32Url: '',
       );
       addTearDown(provider.dispose);
@@ -142,7 +132,6 @@ void main() {
   test('empty production history has no mock fallback', () async {
     final provider = SensorProvider(
       firebaseService: fixtureService(null),
-      initialDemoMode: false,
       initialEsp32Url: '',
     );
     addTearDown(provider.dispose);
@@ -157,7 +146,6 @@ void main() {
       final service = PendingHistoryService();
       final provider = SensorProvider(
         firebaseService: service,
-        initialDemoMode: false,
         initialEsp32Url: '',
       );
       addTearDown(provider.dispose);

@@ -9,15 +9,17 @@ plugins {
 
 extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") {
     namespace = "com.example.lettuceguard"
-    compileSdk = 34
+    compileSdk = 36
     buildToolsVersion = "36.0.0"
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
     defaultConfig {
+        multiDexEnabled = true
         applicationId = "com.example.lettuceguard"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
@@ -30,6 +32,10 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 kotlin {

@@ -1,0 +1,339 @@
+# Review-only diff against the pre-task working tree, with normalized line endings.
+# ONLY the previous Wi-Fi SSID/password literals are redacted. Local secrets are excluded.
+diff --git a/firmware/lettuce_guard_esp32/lettuce_guard_esp32.ino b/firmware/lettuce_guard_esp32/lettuce_guard_esp32.ino
+index e4dd71a..d8ca5c0 100644
+--- a/firmware/lettuce_guard_esp32/lettuce_guard_esp32.ino
++++ b/firmware/lettuce_guard_esp32/lettuce_guard_esp32.ino
+@@ -22,10 +22,12 @@
+ #include <DallasTemperature.h>
+ #include <ArduinoJson.h>
+ #include <string.h>
++#include "device_config.h"
++#include "secure_telemetry.h"
+ 
+ // --- Wi-Fi & Firebase Configuration ---
+-const char* WIFI_SSID = "<REDACTED_EXISTING_WIFI_SSID>";
+-const char* WIFI_PASSWORD = "<REDACTED_EXISTING_WIFI_PASSWORD>";
++const char* WIFI_SSID = LG_WIFI_SSID;
++const char* WIFI_PASSWORD = LG_WIFI_PASSWORD;
+ 
+ // Firebase Realtime Database Base URL (without trailing slash)
+ const char* FIREBASE_HOST = "https://lettuceguard-bd1f4-default-rtdb.firebaseio.com";
+@@ -100,6 +102,7 @@ void setup() {
+   // Start Wi-Fi without blocking local pump control while the network connects.
+   connectWiFi();
+   lastWifiAttempt = millis();
++  startSecureTelemetry();
+ }
+ 
+ void loop() {
+@@ -126,8 +129,7 @@ void loop() {
+ }
+ 
+ void connectWiFi() {
+-  Serial.print("Starting Wi-Fi connection to: ");
+-  Serial.println(WIFI_SSID);
++  Serial.println("Starting Wi-Fi connection");
+   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+ }
+ 
+@@ -223,39 +225,18 @@ void processAndSendSensorData(bool isHistorySnapshot) {
+   JsonObject serverTimestamp = doc.createNestedObject("timestamp");
+   serverTimestamp[".sv"] = "timestamp";
+ 
++  if (doc.overflowed()) {
++    Serial.println("Telemetry JSON capacity exceeded; local controller continues");
++    return;
++  }
+   String jsonString;
+   serializeJson(doc, jsonString);
+ 
+   Serial.print("Generated Payload: ");
+   Serial.println(jsonString);
+ 
+-  // --- Push Payload to Firebase Realtime DB ---
+-  if (WiFi.status() == WL_CONNECTED) {
+-    HTTPClient http;
+-    String endpoint;
+-
+-    if (isHistorySnapshot) {
+-      // POST to /devices/lettuceguard_node_01/history.json
+-      endpoint = String(FIREBASE_HOST) + "/devices/" + DEVICE_ID + "/history.json";
+-      if (strlen(FIREBASE_AUTH) > 0) endpoint += "?auth=" + String(FIREBASE_AUTH);
+-
+-      http.begin(endpoint);
+-      http.addHeader("Content-Type", "application/json");
+-      int httpCode = http.POST(jsonString);
+-      Serial.printf("Firebase History POST Result Code: %d\n", httpCode);
+-      http.end();
+-    } else {
+-      // PUT to /devices/lettuceguard_node_01/current.json
+-      endpoint = String(FIREBASE_HOST) + "/devices/" + DEVICE_ID + "/current.json";
+-      if (strlen(FIREBASE_AUTH) > 0) endpoint += "?auth=" + String(FIREBASE_AUTH);
+-
+-      http.begin(endpoint);
+-      http.addHeader("Content-Type", "application/json");
+-      int httpCode = http.PUT(jsonString);
+-      Serial.printf("Firebase Current PUT Result Code: %d\n", httpCode);
+-      http.end();
+-    }
+-  }
++  // Network/authentication run on a separate task; this copy never waits.
++  queueSecureTelemetry(jsonString.c_str(), isHistorySnapshot);
+ }
+ 
+ void setWaterPump(bool active, const char* reason) {
+
+diff --git a/firmware/lettuce_guard_esp32/secure_telemetry.cpp b/firmware/lettuce_guard_esp32/secure_telemetry.cpp
+new file mode 100644
+--- /dev/null
++++ b/firmware/lettuce_guard_esp32/secure_telemetry.cpp
+@@ -0,0 +1,208 @@
++#include <Arduino.h>
++#include <ArduinoJson.h>
++#include <HTTPClient.h>
++#include <NetworkClientSecure.h>
++#include <WiFi.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/queue.h>
++#include <freertos/task.h>
++#include <time.h>
++#include "device_config.h"
++#include "secure_telemetry.h"
++
++// Prevent HTTP library debugging from printing URLs containing ID tokens.
++#if defined(CORE_DEBUG_LEVEL) && CORE_DEBUG_LEVEL > 0
++#error "Secure telemetry requires CORE_DEBUG_LEVEL=0 (credentials must not be logged)."
++#endif
++
++extern const char* FIREBASE_HOST;
++extern const char* DEVICE_ID;
++
++namespace {
++constexpr size_t PAYLOAD_BYTES = 1536;
++constexpr uint32_t PACKET_MAX_AGE_MS = 9000;
++constexpr uint32_t REQUEST_TIMEOUT_MS = 5000;
++constexpr uint8_t MAX_UPLOAD_ATTEMPTS = 3;
++struct Packet {
++  uint32_t sampledAt;
++  char payload[PAYLOAD_BYTES];
++};
++QueueHandle_t currentQueue = nullptr;
++QueueHandle_t historyQueue = nullptr;
++String idToken;
++String refreshToken;
++uint32_t refreshAt = 0;
++uint32_t authRetryAt = 0;
++uint8_t authFailures = 0;
++
++bool reached(uint32_t now, uint32_t deadline) {
++  return static_cast<int32_t>(now - deadline) >= 0;
++}
++
++String formEncode(const String& value) {
++  const char* hex = "0123456789ABCDEF";
++  String result;
++  result.reserve(value.length() * 3);
++  for (size_t i = 0; i < value.length(); i++) {
++    const uint8_t c = static_cast<uint8_t>(value[i]);
++    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') result += char(c);
++    else { result += '%'; result += hex[c >> 4]; result += hex[c & 15]; }
++  }
++  return result;
++}
++
++bool beginVerified(HTTPClient& http, NetworkClientSecure& tls, const String& url) {
++  // Arduino-ESP32 3.3.12's built-in CA bundle validates chain AND hostname.
++  // Never fall back to setInsecure(), HTTP, a fingerprint or an IP endpoint.
++  tls.useBuiltinCACertBundle();
++  tls.setHandshakeTimeout(8);
++  http.setConnectTimeout(4000);
++  http.setTimeout(REQUEST_TIMEOUT_MS);
++  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
++  http.useHTTP10(true);  // Auth stream parsing does not need chunk framing.
++  return http.begin(tls, url);
++}
++
++void authFailed() {
++  authFailures = min<uint8_t>(authFailures + 1, 3);
++  // Three bounded attempts (5s, 10s, then 5-minute cooldown), not a busy loop.
++  const uint32_t delayMs = authFailures >= 3 ? 300000 : 5000UL << (authFailures - 1);
++  authRetryAt = millis() + delayMs;
++}
++
++bool authenticate() {
++  if (idToken.length() && !reached(millis(), refreshAt)) return true;
++  if (!reached(millis(), authRetryAt)) return false;
++  const bool refreshing = refreshToken.length() > 0;
++  String url;
++  String body;
++  if (refreshing) {
++    url = String("https://securetoken.googleapis.com/v1/token?key=") + formEncode(LG_FIREBASE_API_KEY);
++    body = String("grant_type=refresh_token&refresh_token=") + formEncode(refreshToken);
++  } else {
++    url = String("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=") + formEncode(LG_FIREBASE_API_KEY);
++    StaticJsonDocument<1024> credentials;
++    credentials["email"] = LG_DEVICE_EMAIL;
++    credentials["password"] = LG_DEVICE_PASSWORD;
++    credentials["returnSecureToken"] = true;
++    if (credentials.overflowed()) { authFailed(); return false; }
++    serializeJson(credentials, body);
++  }
++  NetworkClientSecure tls;
++  HTTPClient http;
++  if (!beginVerified(http, tls, url)) { authFailed(); return false; }
++  http.addHeader("Content-Type", refreshing ? "application/x-www-form-urlencoded" : "application/json");
++  const int status = http.POST(body);
++  body = "";
++  if (status != 200) {
++    // No response body, email, password, token or credential-bearing URL logs.
++    Serial.printf("Firebase auth unavailable (HTTP %d)\n", status);
++    if (refreshing && (status == 400 || status == 401 || status == 403)) {
++      refreshToken = "";
++      idToken = "";  // Next bounded attempt performs a fresh password login.
++    }
++    http.end();
++    authFailed();
++    return false;
++  }
++  DynamicJsonDocument response(8192);
++  const DeserializationError error = deserializeJson(response, http.getStream());
++  http.end();
++  const String uid = response[refreshing ? "user_id" : "localId"] | "";
++  const String nextId = response[refreshing ? "id_token" : "idToken"] | "";
++  const String nextRefresh = response[refreshing ? "refresh_token" : "refreshToken"] | "";
++  const uint32_t ttl = response[refreshing ? "expires_in" : "expiresIn"].as<uint32_t>();
++  if (error || uid != LG_DEVICE_EXPECTED_UID || nextId.length() == 0 ||
++      nextRefresh.length() == 0 || ttl < 120 || ttl > 86400) {
++    Serial.println("Firebase auth response/identity rejected");
++    idToken = "";
++    refreshToken = "";
++    authFailed();
++    return false;
++  }
++  idToken = nextId;
++  refreshToken = nextRefresh;  // Refresh tokens can rotate; never persist to Git/NVS.
++  refreshAt = millis() + (ttl - 60) * 1000UL;
++  authRetryAt = millis();
++  authFailures = 0;
++  Serial.println(refreshing ? "Firebase device token refreshed" : "Firebase device authenticated");
++  return true;
++}
++
++void upload(const Packet& packet, bool history) {
++  for (uint8_t attempt = 0; attempt < MAX_UPLOAD_ATTEMPTS; attempt++) {
++    // Do not upload delayed old samples with a new Firebase server timestamp.
++    if (WiFi.status() != WL_CONNECTED || !authenticate()) return;
++    if (millis() - packet.sampledAt > PACKET_MAX_AGE_MS) return;
++    NetworkClientSecure tls;
++    HTTPClient http;
++    const String url = String(FIREBASE_HOST) + "/devices/" + DEVICE_ID +
++      (history ? "/history.json?auth=" : "/current.json?auth=") + formEncode(idToken) + "&print=silent";
++    if (!beginVerified(http, tls, url)) return;
++    http.addHeader("Content-Type", "application/json");
++    const int status = history ? http.POST(String(packet.payload)) : http.PUT(String(packet.payload));
++    http.end();
++    Serial.printf("Firebase %s upload (HTTP %d)\n", history ? "history" : "current", status);
++    if (status == 200 || status == 204) return;
++    if (status == 401 || status == 403) {
++      idToken = "";
++      refreshAt = 0;
++      // Missing mapping/rules are not repaired by rapid repeated password logins.
++      authRetryAt = millis() + 30000;
++      return;
++    }
++    if (status > 0 && status != 408 && status != 429 && status < 500) return;
++    // Retry at most twice, on this network task only. Uncertain POST results
++    // can duplicate a history record; do not claim exactly-once history writes.
++    vTaskDelay(pdMS_TO_TICKS(500UL << attempt));
++  }
++}
++
++void networkTask(void*) {
++  if (!strlen(LG_FIREBASE_API_KEY) || !strlen(LG_DEVICE_EMAIL) ||
++      !strlen(LG_DEVICE_PASSWORD) || !strlen(LG_DEVICE_EXPECTED_UID)) {
++    Serial.println("Firebase uploads disabled: device configuration missing");
++    vTaskDelete(nullptr);
++    return;
++  }
++  // SNTP and TLS waits occur only here, never in sensor/pump processing.
++  configTime(0, 0, "time.cloudflare.com", "time.google.com");
++  Packet packet;
++  uint32_t nextClockLog = 0;
++  for (;;) {
++    if (WiFi.status() == WL_CONNECTED && time(nullptr) >= 1700000000) {
++      if (authenticate()) {
++        if (xQueueReceive(currentQueue, &packet, 0) == pdTRUE) upload(packet, false);
++        if (xQueueReceive(historyQueue, &packet, 0) == pdTRUE) upload(packet, true);
++      }
++    } else if (reached(millis(), nextClockLog)) {
++      Serial.println("Firebase waiting for network/verified-clock prerequisites");
++      nextClockLog = millis() + 30000;
++    }
++    vTaskDelay(pdMS_TO_TICKS(100));
++  }
++}
++}  // namespace
++
++void startSecureTelemetry() {
++  currentQueue = xQueueCreate(1, sizeof(Packet));
++  historyQueue = xQueueCreate(1, sizeof(Packet));
++  if (!currentQueue || !historyQueue ||
++      xTaskCreatePinnedToCore(networkTask, "firebase_network", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
++    if (currentQueue) vQueueDelete(currentQueue);
++    if (historyQueue) vQueueDelete(historyQueue);
++    currentQueue = historyQueue = nullptr;
++    Serial.println("Firebase network task unavailable; local controller continues");
++  }
++}
++
++void queueSecureTelemetry(const char* payload, bool history) {
++  const QueueHandle_t queue = history ? historyQueue : currentQueue;
++  if (!queue) return;
++  const size_t length = strlen(payload);
++  if (length >= PAYLOAD_BYTES) { Serial.println("Firebase payload exceeds transport capacity"); return; }
++  Packet packet;
++  packet.sampledAt = millis();
++  memcpy(packet.payload, payload, length + 1);
++  xQueueOverwrite(queue, &packet);  // Bounded storage; no backlog or network wait.
++}
+
+diff --git a/firmware/lettuce_guard_esp32/secure_telemetry.h b/firmware/lettuce_guard_esp32/secure_telemetry.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/lettuce_guard_esp32/secure_telemetry.h
+@@ -0,0 +1,5 @@
++#pragma once
++
++// Only bounded, nonblocking queue copies run in the sensor/pump task.
++void startSecureTelemetry();
++void queueSecureTelemetry(const char* payload, bool history);
+
+diff --git a/firmware/lettuce_guard_esp32/device_config.h b/firmware/lettuce_guard_esp32/device_config.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/lettuce_guard_esp32/device_config.h
+@@ -0,0 +1,8 @@
++#pragma once
++// Review builds use empty configuration, so shared build artifacts contain no
++// provisioned Wi-Fi/device secrets. The normal owner build uses the local file.
++#if !defined(LG_COMPILE_ONLY) && __has_include("secrets.local.h")
++#include "secrets.local.h"
++#else
++#include "secrets.example.h"
++#endif
+
+diff --git a/firmware/lettuce_guard_esp32/secrets.example.h b/firmware/lettuce_guard_esp32/secrets.example.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/lettuce_guard_esp32/secrets.example.h
+@@ -0,0 +1,9 @@
++#pragma once
++// Copy to ignored secrets.local.h and populate locally after owner approval.
++// No service-account key or permanent Firebase ID token belongs on the device.
++#define LG_WIFI_SSID ""
++#define LG_WIFI_PASSWORD ""
++#define LG_FIREBASE_API_KEY ""
++#define LG_DEVICE_EMAIL ""
++#define LG_DEVICE_PASSWORD ""
++#define LG_DEVICE_EXPECTED_UID ""

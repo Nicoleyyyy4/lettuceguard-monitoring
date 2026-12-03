@@ -1,0 +1,13 @@
+{
+  "database": {
+    "rules": "database.rules.proposed.json"
+  },
+  "emulators": {
+    "auth": {
+      "port": 9099
+    },
+    "database": {
+      "port": 9035
+    }
+  }
+}

@@ -17,21 +17,23 @@ import 'temperature_firebase_fixture.dart';
 
 class TemperatureRig {
   TemperatureRig({
-    bool demo = true,
     TemperatureFirebaseFixture? firebase,
     bool useFirebasePolling = false,
-  }) {
+    bool simulateClientDetector = false,
+  }) : firebase = firebase ?? TemperatureFirebaseFixture() {
     provider = SensorProvider(
-      initialDemoMode: demo,
       initialEsp32Url: '',
       initialLiveSource: useFirebasePolling
           ? LiveSensorSource.firebase
           : LiveSensorSource.esp32,
-      firebaseService: firebase?.service(),
+      firebaseService: this.firebase.service(),
       clock: () => now,
       sensorStreamOverride: useFirebasePolling ? null : samples.stream,
+      enableClientAlertSimulationForTests:
+          !useFirebasePolling || simulateClientDetector,
     );
   }
+  final TemperatureFirebaseFixture firebase;
   final navigator = GlobalKey<NavigatorState>();
   final samples = StreamController<SensorData>.broadcast(sync: true);
   late final SensorProvider provider;
@@ -112,9 +114,9 @@ void main() {
     (tester) async {
       final firebase = TemperatureFirebaseFixture();
       final rig = TemperatureRig(
-        demo: false,
         firebase: firebase,
         useFirebasePolling: true,
+        simulateClientDetector: true,
       );
       await tester.pumpWidget(rig.host());
       await tester.pump();
@@ -173,7 +175,7 @@ void main() {
       rig.read(28);
       rig.read(28);
       await tester.pumpAndSettle();
-      expect(find.text('DEMO • HIGH AIR TEMPERATURE'), findsNWidgets(2));
+      expect(find.text('HIGH AIR TEMPERATURE'), findsNWidgets(2));
       expect(find.byType(AlertDialog), findsNothing);
       expect(rig.provider.activeTemperatureAlert!.isResolved, isFalse);
       expect(tester.takeException(), isNull);
@@ -214,7 +216,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(AlertDialog),
-        matching: find.text('DEMO • EXTREME HEAT DETECTED'),
+        matching: find.text('EXTREME HEAT DETECTED'),
       ),
       findsOneWidget,
     );
@@ -267,10 +269,7 @@ void main() {
       rig.confirm(24);
       await tester.pumpAndSettle();
       expect(rig.provider.activeTemperatureAlert, isNull);
-      expect(
-        find.text('DEMO • TEMPERATURE RETURNED TO NORMAL'),
-        findsNWidgets(2),
-      );
+      expect(find.text('TEMPERATURE RETURNED TO NORMAL'), findsNWidgets(2));
       expect(
         rig.provider.alerts
             .where((a) => a.isTemperatureAlert)
@@ -281,27 +280,10 @@ void main() {
     },
   );
   testWidgets(
-    'demo incidents never send production requests and switching sources clears them',
-    (tester) async {
-      final firebase = TemperatureFirebaseFixture();
-      final rig = TemperatureRig(firebase: firebase);
-      await tester.pumpWidget(rig.host());
-      rig.read(36);
-      await tester.pumpAndSettle();
-      expect(firebase.requests, isEmpty);
-      rig.provider.toggleDemoMode(false);
-      await tester.pumpAndSettle();
-      expect(rig.provider.alerts.where((a) => a.isDemo), isEmpty);
-      expect(rig.provider.activeTemperatureAlert, isNull);
-      expect(firebase.events, isEmpty);
-      expect(() => rig.provider.setDemoAirTemperature(36), throwsStateError);
-    },
-  );
-  testWidgets(
     'unsynchronized production events warn locally then persist on retry',
     (tester) async {
       final firebase = TemperatureFirebaseFixture()..offline = true;
-      final rig = TemperatureRig(demo: false, firebase: firebase);
+      final rig = TemperatureRig(firebase: firebase);
       await tester.pumpWidget(rig.host());
       rig.read(36);
       await tester.pumpAndSettle();
@@ -357,10 +339,7 @@ void main() {
           .widget<LettuceGuardBottomNav>(find.byType(LettuceGuardBottomNav))
           .onTap(0);
       await tester.pump();
-      expect(
-        find.text('DEMO • CRITICAL HEAT ALERT').hitTestable(),
-        findsOneWidget,
-      );
+      expect(find.text('CRITICAL HEAT ALERT').hitTestable(), findsOneWidget);
       expect(rig.provider.unresolvedAlertsCount, greaterThan(0));
       expect(tester.takeException(), isNull);
     },

@@ -1,5 +1,6 @@
 {
   "project_info": {
+      "firebase_url": "https://lettuceguard-bd1f4-default-rtdb.firebaseio.com",
     "project_number": "640283536207",
     "project_id": "lettuceguard-bd1f4",
     "storage_bucket": "lettuceguard-bd1f4.firebasestorage.app"

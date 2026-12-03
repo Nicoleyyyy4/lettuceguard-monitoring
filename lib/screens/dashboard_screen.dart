@@ -563,8 +563,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
             final welcomeCard = _buildWelcomeCard(context, userName, provider);
             final statusCard = StatusCard(
-              status: data.calculatedStatus,
-              errorCount: provider.unresolvedAlertsCount,
+              status: data.hasCompleteValidSnapshot
+                  ? data.calculatedStatus
+                  : 'ERROR',
+              errorCount:
+                  data.activeErrorCount + data.unavailableParameterCount,
               isConnected: provider.isConnected,
               lastUpdated: data.timestamp,
               onAlertTap: () => setState(() => _currentNavIndex = 2),
@@ -749,13 +752,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'Air Humidity',
-                      value: data.airHumidity.isFinite
+                      value: data.hasValidAirHumidity
                           ? data.airHumidity.toStringAsFixed(1)
                           : 'N/A',
                       unit: '%',
                       icon: Icons.water_drop_rounded,
                       themeColor: LettuceGuardColors.humidityColor,
-                      isError: data.dht22Error,
+                      isError: !data.hasValidAirHumidity,
                       isWarning: data.isAirHumidityOutOfRange,
                       targetRange: '50 - 70%',
                       normalizedProgress: _normalize(data.airHumidity, 0, 100),
@@ -764,13 +767,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'Water Temp',
-                      value: data.waterTemperature.isFinite
+                      value: data.hasValidWaterTemperature
                           ? data.waterTemperature.toStringAsFixed(1)
                           : 'N/A',
                       unit: '°C',
                       icon: Icons.device_thermostat_rounded,
                       themeColor: LettuceGuardColors.waterTempColor,
-                      isError: data.ds18b20Error,
+                      isError: !data.hasValidWaterTemperature,
                       isWarning: data.isWaterTempOutOfRange,
                       targetRange: '18 - 22°C',
                       normalizedProgress: _normalize(
@@ -783,11 +786,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'pH Level',
-                      value: data.ph.isFinite ? data.ph.toStringAsFixed(2) : 'N/A',
+                      value: data.hasValidPh
+                          ? data.ph.toStringAsFixed(2)
+                          : 'N/A',
                       unit: 'pH',
                       icon: Icons.science_rounded,
                       themeColor: LettuceGuardColors.phColor,
-                      isError: data.phError || data.adcSaturation,
+                      isError: !data.hasValidPh || data.adcSaturation,
                       isWarning: data.isPhOutOfRange || data.phUncalibrated,
                       targetRange: '5.5 - 6.5',
                       normalizedProgress: _normalize(data.ph, 3.5, 9.0),
@@ -918,7 +923,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Greenhouse Hydroponic System Online',
+                  provider.isConnected
+                      ? 'Firebase telemetry active'
+                      : 'Waiting for sensor data',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

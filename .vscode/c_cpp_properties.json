@@ -1,0 +1,11 @@
+{
+    "configurations": [
+        {
+            "name": "Arduino ESP32 Dev Module",
+            "compileCommands": "${workspaceFolder}/build/arduino-esp32-devmodule/compile_commands.json",
+            "cppStandard": "gnu++17",
+            "cStandard": "c11"
+        }
+    ],
+    "version": 4
+}

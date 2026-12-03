@@ -1,0 +1,22 @@
+{
+  "pinsCalibrationAndPumpLimits": {
+    "start": "// --- Pin Definitions ---",
+    "end": "// --- Sensor Objects ---",
+    "hash": "c42748899ee3273e5d9b4ce3e334218d6030fc8d754b6a86137144d58a8f4c12"
+  },
+  "sensorAlgorithmsAndLocalPumpCall": {
+    "start": "void processAndSendSensorData(bool isHistorySnapshot) {",
+    "end": "  // --- Construct JSON Payload ---",
+    "hash": "67f714e4dbdda8a485a8e045094d07173790635c06d1524c0b8f8244c116307d"
+  },
+  "telemetryFieldsAndFormulas": {
+    "start": "  doc[\"airTemperature\"]",
+    "end": "  String jsonString;",
+    "hash": "28001dd5346c0b300dff8c41414a62a653ffcd886b71e600ee6eee2b01e389e0"
+  },
+  "pumpAndMeasurementFunctions": {
+    "start": "void setWaterPump(bool active",
+    "end": null,
+    "hash": "7d6348657389cdbe880986e864489e13f91a6fc522ea3b830421f2419e9feff9"
+  }
+}

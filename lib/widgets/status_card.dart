@@ -34,7 +34,8 @@ class StatusCard extends StatelessWidget {
       bgEnd = isDark ? const Color(0xFF3A181B) : const Color(0xFFFEE2E2);
       statusIcon = Icons.warning_amber_rounded;
       statusTitle = 'SENSOR ERROR DETECTED';
-      statusDesc = '$errorCount hardware sensor fault(s) need attention.';
+      statusDesc =
+          '$errorCount sensor measurement(s) are unavailable or need attention.';
     } else if (status == 'WARNING') {
       accentColor = LettuceGuardColors.statusWarning;
       bgStart = isDark ? const Color(0xFF2C1D10) : const Color(0xFFFFF7ED);
@@ -48,7 +49,9 @@ class StatusCard extends StatelessWidget {
       bgEnd = isDark ? const Color(0xFF173626) : const Color(0xFFD1FAE5);
       statusIcon = Icons.eco_rounded;
       statusTitle = 'SYSTEM NORMAL';
-      statusDesc = 'Hydroponic environment fully optimized.';
+      statusDesc = isConnected
+          ? 'Hydroponic environment fully optimized.'
+          : 'Live sensor connection is unavailable.';
     }
 
     final formattedTime =

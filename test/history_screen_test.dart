@@ -78,7 +78,10 @@ void main() {
       await tester.pump();
       expect(find.text('TDS: 811 ppm'), findsOneWidget);
       expect(find.text('pH: 6.06'), findsNothing);
-      expect(find.textContaining('Demo history'), findsOneWidget);
+      expect(
+        find.textContaining('Latest 100 stored snapshots by key'),
+        findsOneWidget,
+      );
     },
   );
 

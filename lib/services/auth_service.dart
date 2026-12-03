@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:firebase_database/firebase_database.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/user_model.dart';
+import 'notification_service.dart';
 
 class AuthService {
   final fb_auth.FirebaseAuth _auth = fb_auth.FirebaseAuth.instance;
@@ -81,7 +82,9 @@ class AuthService {
       });
 
       // 3. Also sync user profile to Firebase Realtime Database
-      await _dbRef.child('users').child(user.uid).set({
+      // Child PATCH permissions preserve existing registration records and do
+      // not require a broad user-parent write grant in Realtime Database rules.
+      await _dbRef.child('users').child(user.uid).update({
         'uid': user.uid,
         'name': name,
         'email': email,
@@ -100,6 +103,7 @@ class AuthService {
 
   // Sign Out
   Future<void> signOut() async {
+    await NotificationService.instance.prepareForSignOut();
     await _auth.signOut();
   }
 }

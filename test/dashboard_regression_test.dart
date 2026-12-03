@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
-import 'package:flutter/material.dart';
+import 'package:lettuceguard/models/sensor_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lettuceguard/providers/sensor_provider.dart';
@@ -31,8 +33,18 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final provider = SensorProvider(initialEsp32Url: '');
+      final samples = StreamController<SensorData>.broadcast(sync: true);
+      addTearDown(samples.close);
+      final now = DateTime(2026, 11, 23, 8, 10);
+      final provider = SensorProvider(
+        initialEsp32Url: '',
+        firebaseService: fixtureService(null),
+        clock: () => now,
+        sensorStreamOverride: samples.stream,
+      );
       await tester.pumpWidget(historyHost(provider, const DashboardScreen()));
+      samples.add(SensorData.fromJson(readingJson(time: now)));
+      await tester.pump();
       expect(find.text('LettuceGuard'), findsOneWidget);
       expect(find.text('TDS (Nutrient)'), findsOneWidget);
       final nav = tester.widget<LettuceGuardBottomNav>(
@@ -63,30 +75,18 @@ void main() {
     },
   );
 
-  testWidgets('settings demo switch clears simulated history for production', (
-    tester,
-  ) async {
+  testWidgets('settings has no production simulation controls', (tester) async {
     final provider = SensorProvider(
       initialEsp32Url: '',
       firebaseService: fixtureService(null),
     );
     await tester.pumpWidget(historyHost(provider, const SettingsScreen()));
-    final toggle = find.widgetWithText(
-      SwitchListTile,
-      'Hardware Simulation / Demo Mode',
-    );
-    await tester.ensureVisible(toggle);
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    expect(provider.isDemoMode, isFalse);
+    expect(find.text('Hardware Simulation / Demo Mode'), findsNothing);
+    expect(find.textContaining('Simulate '), findsNothing);
     expect(provider.history, isEmpty);
     expect(provider.currentData.hasValidTds, isFalse);
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    expect(provider.isDemoMode, isTrue);
-    expect(provider.history, isNotEmpty);
-    expect(tester.takeException(), isNull);
   });
+
   testWidgets(
     'production dashboard waits for device data without retaining mock values',
     (tester) async {
@@ -97,15 +97,12 @@ void main() {
       final provider = SensorProvider(
         initialEsp32Url: '',
         firebaseService: fixtureService(null),
-        initialDemoMode: false,
       );
       await tester.pumpWidget(historyHost(provider, const DashboardScreen()));
       await tester.pump();
       expect(
         find
-            .text(
-              'Waiting for live ESP32 readings. Check the device connection.',
-            )
+            .text('Waiting for sensor data from Firebase and the ESP32.')
             .hitTestable(),
         findsOneWidget,
       );

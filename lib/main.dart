@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'firebase_options.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'dart:async';
 import 'providers/sensor_provider.dart';
+import 'services/notification_service.dart';
+import 'services/firebase_startup_service.dart';
 import 'screens/splash_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/register_screen.dart';
@@ -15,13 +17,24 @@ import 'utils/routes.dart';
 import 'widgets/lettuceguard_logo.dart';
 import 'widgets/temperature_alert_host.dart';
 
+Future<void> _initializeFirebaseCore() async {
+  await FirebaseStartupService.initialize();
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const FirebaseStartupGate());
 }
 
 class FirebaseStartupGate extends StatefulWidget {
-  const FirebaseStartupGate({super.key});
+  const FirebaseStartupGate({
+    super.key,
+    this.initializeFirebase,
+    this.appBuilder,
+  });
+
+  final Future<void> Function()? initializeFirebase;
+  final WidgetBuilder? appBuilder;
 
   @override
   State<FirebaseStartupGate> createState() => _FirebaseStartupGateState();
@@ -31,6 +44,9 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
   bool _isInitializing = true;
   bool _isReady = false;
   Object? _initializationError;
+  String _initializationMessage =
+      'LettuceGuard could not start Firebase. Check the app configuration and try again.';
+  Future<void>? _startupAttempt;
 
   @override
   void initState() {
@@ -38,28 +54,47 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
     _initializeFirebase();
   }
 
-  Future<void> _initializeFirebase() async {
+  Future<void> _initializeFirebase() {
+    final active = _startupAttempt;
+    if (active != null) return active;
+
+    late final Future<void> attempt;
+    attempt = _runFirebaseInitialization();
+    _startupAttempt = attempt;
+    return attempt.whenComplete(() {
+      if (identical(_startupAttempt, attempt) && !_isReady) {
+        _startupAttempt = null;
+      }
+    });
+  }
+
+  Future<void> _runFirebaseInitialization() async {
     try {
-      await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
-      ).timeout(const Duration(seconds: 20));
+      final initialize = widget.initializeFirebase ?? _initializeFirebaseCore;
+      await initialize();
       if (!mounted) return;
       setState(() {
         _isReady = true;
         _isInitializing = false;
       });
     } catch (error, stackTrace) {
-      debugPrint('Firebase initialization failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+      if (kDebugMode) {
+        debugPrint('Firebase startup failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
       if (!mounted) return;
       setState(() {
         _initializationError = error;
+        _initializationMessage = error is FirebaseStartupConfigurationException
+            ? 'Firebase app configuration does not match the installed Android app. Review the Firebase project and platform configuration.'
+            : 'LettuceGuard could not initialize Firebase Core. Check the app configuration and try again.';
         _isInitializing = false;
       });
     }
   }
 
   void _retryFirebaseInitialization() {
+    if (_isInitializing || _startupAttempt != null) return;
     setState(() {
       _initializationError = null;
       _isInitializing = true;
@@ -70,7 +105,7 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
   @override
   Widget build(BuildContext context) {
     if (_isReady) {
-      return const LettuceGuardApp();
+      return widget.appBuilder?.call(context) ?? const LettuceGuardApp();
     }
 
     return MaterialApp(
@@ -149,9 +184,8 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          const Text(
-                            'LettuceGuard could not start Firebase. Check the '
-                            'device\'s internet connection and app configuration.',
+                          Text(
+                            _initializationMessage,
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13,
@@ -160,7 +194,10 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
                           ),
                           const SizedBox(height: 12),
                           SelectableText(
-                            _initializationError.toString(),
+                            _initializationError
+                                    is FirebaseStartupConfigurationException
+                                ? _initializationError.toString()
+                                : 'Firebase Core initialization failed. See development logs for diagnostic details.',
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                               fontSize: 11,
@@ -194,18 +231,73 @@ class LettuceGuardApp extends StatefulWidget {
   State<LettuceGuardApp> createState() => _LettuceGuardAppState();
 }
 
-class _LettuceGuardAppState extends State<LettuceGuardApp> {
+class _LettuceGuardAppState extends State<LettuceGuardApp>
+    with WidgetsBindingObserver {
   late final SensorProvider _sensorProvider;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  bool _notificationsAvailable = false;
+  bool _notificationWarningShown = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _sensorProvider = SensorProvider();
+    unawaited(_configureNotifications());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_notificationsAvailable) {
+      unawaited(_retryNotificationSetup());
+    }
+  }
+
+  Future<void> _configureNotifications() async {
+    final service = NotificationService.instance;
+    final available = await service.initialize(
+      onAlertTap: (_) {
+        _navigatorKey.currentState?.pushNamed(LettuceGuardRoutes.alerts);
+      },
+    );
+    if (!mounted) return;
+    _notificationsAvailable = available;
+    if (!available) _showNotificationUnavailable(service);
+  }
+
+  Future<void> _retryNotificationSetup() async {
+    final service = NotificationService.instance;
+    final available = service.isInitialized
+        ? await service.refreshAvailability()
+        : await service.initialize(
+            onAlertTap: (_) {
+              _navigatorKey.currentState?.pushNamed(LettuceGuardRoutes.alerts);
+            },
+          );
+    if (!mounted) return;
+    _notificationsAvailable = available;
+    if (!available) _showNotificationUnavailable(service);
+  }
+
+  void _showNotificationUnavailable(NotificationService service) {
+    if (_notificationWarningShown) return;
+    _notificationWarningShown = true;
+    final message = service.isInitialized
+        ? 'Push notifications are disabled. Enable LettuceGuard notifications in Android settings; monitoring remains available.'
+        : 'Push notifications could not initialize. Monitoring remains available; setup will retry when the app resumes.';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _navigatorKey.currentContext;
+      if (!mounted || context == null) return;
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(message)));
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(NotificationService.instance.dispose());
     _sensorProvider.dispose();
     super.dispose();
   }
