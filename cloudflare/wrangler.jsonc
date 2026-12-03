@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "lettuceguard-alert-monitor",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-28",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MONITOR",
+        "class_name": "MonitoringDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["MonitoringDurableObject"]
+    }
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "vars": {
+    "MONITOR_ENABLED": "false",
+    "FIREBASE_PROJECT_ID": "lettuceguard-bd1f4",
+    "FIREBASE_DATABASE_URL": "https://lettuceguard-bd1f4-default-rtdb.firebaseio.com",
+    "DEVICE_ID": "lettuceguard_node_01",
+    "POLL_INTERVAL_MS": "3000"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

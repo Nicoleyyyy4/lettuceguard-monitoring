@@ -8,7 +8,7 @@ class AlertModel {
   final AlertSeverity severity;
   final DateTime timestamp;
   final bool isResolved;
-  final String? deviceId, alertType;
+  final String? deviceId, alertType, alertKey;
   final TemperatureLevel? temperatureLevel;
   final double? measuredTemperature, configuredThreshold;
   final DateTime? readingTimestamp, acknowledgedAt, resolvedAt;
@@ -26,6 +26,7 @@ class AlertModel {
     this.isResolved = false,
     this.deviceId,
     this.alertType,
+    this.alertKey,
     this.temperatureLevel,
     this.measuredTemperature,
     this.configuredThreshold,
@@ -67,6 +68,7 @@ class AlertModel {
       isResolved: json['isResolved'] == true || json['status'] == 'resolved',
       deviceId: json['deviceId'],
       alertType: json['alertType'],
+      alertKey: json['alertKey'],
       temperatureLevel: TemperatureLevel.values
           .where((s) => s.name == json['temperatureLevel'])
           .firstOrNull,
@@ -112,6 +114,13 @@ class AlertModel {
       'peakPriority': peakPriority,
       'presentedPriority': presentedPriority,
       'transitions': transitions,
+    },
+    if (alertKey != null) 'alertKey': alertKey,
+    if (alertKey != null) ...{
+      'isAcknowledged': isAcknowledged,
+      'acknowledgedAt': acknowledgedAt?.millisecondsSinceEpoch,
+      'revision': revision,
+      'presentedPriority': presentedPriority,
     },
   };
   AlertModel copyWith({

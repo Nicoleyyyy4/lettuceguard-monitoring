@@ -87,7 +87,6 @@ class AlertsScreen extends StatelessWidget {
                               _TemperatureOverviewCard(
                                 data: provider.currentData,
                                 isConnected: provider.isConnected,
-                                isDemoMode: provider.isDemoMode,
                               ),
                               const SizedBox(height: 14),
                               _AlertSummaryRow(
@@ -107,7 +106,6 @@ class AlertsScreen extends StatelessWidget {
                     _TemperatureOverviewCard(
                       data: provider.currentData,
                       isConnected: provider.isConnected,
-                      isDemoMode: provider.isDemoMode,
                     ),
                     const SizedBox(height: 14),
                     _buildAlertsFeed(context, provider, alerts),
@@ -167,41 +165,6 @@ class AlertsScreen extends StatelessWidget {
                 color: LettuceGuardColors.textSecondary(context),
                 fontSize: 12.5,
               ),
-            ),
-          ),
-        if (provider.isDemoMode)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: LettuceGuardColors.tdsColor.withValues(
-                alpha: isDark ? 0.14 : 0.10,
-              ),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: LettuceGuardColors.tdsColor.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.science_outlined,
-                  size: 16,
-                  color: LettuceGuardColors.tdsColor,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'DEMO \u2022 Simulated alerts; never saved to production.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: LettuceGuardColors.textPrimary(context),
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         if (alerts.isEmpty)
@@ -332,183 +295,196 @@ class AlertsScreen extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(13),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: alert.isResolved ? textSecondary : cardBorder,
+                    size: 22,
+                  ),
                 ),
-                child: Icon(
-                  icon,
-                  color: alert.isResolved ? textSecondary : cardBorder,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${alert.isDemo ? 'DEMO \u2022 ' : ''}${alert.title}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14.5,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              alert.title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14.5,
+                                color: alert.isResolved
+                                    ? textSecondary
+                                    : textPrimary,
+                                decoration: alert.isResolved
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3.5,
+                            ),
+                            decoration: BoxDecoration(
                               color: alert.isResolved
-                                  ? textSecondary
-                                  : textPrimary,
-                              decoration: alert.isResolved
-                                  ? TextDecoration.lineThrough
-                                  : TextDecoration.none,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 3.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: alert.isResolved
-                                ? LettuceGuardColors.surfaceElevated(context)
-                                : cardBorder.withValues(
-                                    alpha: isDark ? 0.22 : 0.12,
-                                  ),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            alert.isResolved ? 'RESOLVED' : alert.sensorSource,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: alert.isResolved
-                                  ? textSecondary
-                                  : cardBorder,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      alert.message,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.4,
-                        color: alert.isResolved ? textSecondary : textPrimary,
-                      ),
-                    ),
-                    if (alert.isTemperatureAlert) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Status: ${alert.isResolved ? 'Resolved' : 'Active'} \u2022 ${alert.isAcknowledged ? 'Acknowledged' : 'Not acknowledged'}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12.5,
-                          color: alert.isResolved ? textSecondary : cardBorder,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Configured threshold: ${alert.configuredThreshold?.toStringAsFixed(1)}\u00b0C',
-                        style: TextStyle(fontSize: 12, color: textSecondary),
-                      ),
-                      if (alert.readingTimestamp != null)
-                        Text(
-                          'Sensor reading: ${historyTimestamp(alert.readingTimestamp!)}',
-                          style: TextStyle(fontSize: 12, color: textSecondary),
-                        ),
-                      if (alert.acknowledgedAt != null)
-                        Text(
-                          'Acknowledged: ${historyTimestamp(alert.acknowledgedAt!)}',
-                          style: TextStyle(fontSize: 12, color: textSecondary),
-                        ),
-                      if (alert.resolvedAt != null)
-                        Text(
-                          'Recovered: ${historyTimestamp(alert.resolvedAt!)}',
-                          style: TextStyle(fontSize: 12, color: textSecondary),
-                        ),
-                      Text(
-                        'Peak severity: ${TemperatureLevel.values.where((level) => level.priority == alert.peakPriority).firstOrNull?.name ?? 'unknown'}',
-                        style: TextStyle(fontSize: 12, color: textSecondary),
-                      ),
-                      Theme(
-                        data: Theme.of(
-                          context,
-                        ).copyWith(dividerColor: Colors.transparent),
-                        child: ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          title: Text(
-                            'Temperature event history',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: textPrimary,
-                            ),
-                          ),
-                          children: alert.transitions
-                              .where((entry) => entry['temperature'] is num)
-                              .map(
-                                (entry) => ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    '${entry['level']}: ${(entry['temperature'] as num).toStringAsFixed(1)}°C',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: textPrimary,
+                                  ? LettuceGuardColors.surfaceElevated(context)
+                                  : cardBorder.withValues(
+                                      alpha: isDark ? 0.22 : 0.12,
                                     ),
-                                  ),
-                                  subtitle: Text(
-                                    historyTimestamp(
-                                      DateTime.fromMillisecondsSinceEpoch(
-                                        (entry['readingTimestamp'] as num)
-                                            .toInt(),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              alert.isResolved
+                                  ? 'RESOLVED'
+                                  : alert.sensorSource,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: alert.isResolved
+                                    ? textSecondary
+                                    : cardBorder,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        alert.message,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: alert.isResolved ? textSecondary : textPrimary,
+                        ),
+                      ),
+                      if (alert.isTemperatureAlert) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'Status: ${alert.isResolved ? 'Resolved' : 'Active'} \u2022 ${alert.isAcknowledged ? 'Acknowledged' : 'Not acknowledged'}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                            color: alert.isResolved
+                                ? textSecondary
+                                : cardBorder,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Configured threshold: ${alert.configuredThreshold?.toStringAsFixed(1)}\u00b0C',
+                          style: TextStyle(fontSize: 12, color: textSecondary),
+                        ),
+                        if (alert.readingTimestamp != null)
+                          Text(
+                            'Sensor reading: ${historyTimestamp(alert.readingTimestamp!)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        if (alert.acknowledgedAt != null)
+                          Text(
+                            'Acknowledged: ${historyTimestamp(alert.acknowledgedAt!)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        if (alert.resolvedAt != null)
+                          Text(
+                            'Recovered: ${historyTimestamp(alert.resolvedAt!)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        Text(
+                          'Peak severity: ${TemperatureLevel.values.where((level) => level.priority == alert.peakPriority).firstOrNull?.name ?? 'unknown'}',
+                          style: TextStyle(fontSize: 12, color: textSecondary),
+                        ),
+                        Theme(
+                          data: Theme.of(
+                            context,
+                          ).copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: Text(
+                              'Temperature event history',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: textPrimary,
+                              ),
+                            ),
+                            children: alert.transitions
+                                .where((entry) => entry['temperature'] is num)
+                                .map(
+                                  (entry) => ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      '${entry['level']}: ${(entry['temperature'] as num).toStringAsFixed(1)}°C',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: textPrimary,
                                       ),
                                     ),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: textSecondary,
+                                    subtitle: Text(
+                                      historyTimestamp(
+                                        DateTime.fromMillisecondsSinceEpoch(
+                                          (entry['readingTimestamp'] as num)
+                                              .toInt(),
+                                        ),
+                                      ),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: textSecondary,
+                                      ),
                                     ),
                                   ),
+                                )
+                                .toList(),
+                          ),
+                        ),
+                        if (!alert.isResolved && !alert.isAcknowledged)
+                          TextButton(
+                            onPressed: () => SensorProviderScope.of(context)
+                                .acknowledgeTemperatureAlert(
+                                  alert.id,
+                                  priority: alert.peakPriority,
                                 ),
-                              )
-                              .toList(),
+                            child: const Text('Acknowledge'),
+                          ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        'Logged at $timeFormatted',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: textSecondary,
                         ),
                       ),
-                      if (!alert.isResolved && !alert.isAcknowledged)
-                        TextButton(
-                          onPressed: () => SensorProviderScope.of(context)
-                              .acknowledgeTemperatureAlert(
-                                alert.id,
-                                priority: alert.peakPriority,
-                              ),
-                          child: const Text('Acknowledge'),
-                        ),
                     ],
-                    const SizedBox(height: 8),
-                    Text(
-                      'Logged at $timeFormatted',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: textSecondary,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         ),
       ),
     );
@@ -606,12 +582,10 @@ class _TemperatureOverviewCard extends StatelessWidget {
   const _TemperatureOverviewCard({
     required this.data,
     required this.isConnected,
-    required this.isDemoMode,
   });
 
   final SensorData data;
   final bool isConnected;
-  final bool isDemoMode;
 
   @override
   Widget build(BuildContext context) {
@@ -619,7 +593,7 @@ class _TemperatureOverviewCard extends StatelessWidget {
         ? 'PUMP CIRCULATING'
         : data.waterPumpReason == 'low_or_unavailable_water_level'
         ? 'PUMP PAUSED · LOW WATER'
-        : data.waterPumpReason == 'status_unavailable' && !isDemoMode
+        : data.waterPumpReason == 'status_unavailable'
         ? 'UPDATE ESP32 FIRMWARE'
         : 'PUMP ON STANDBY';
     final pumpColor = data.waterPumpActive
@@ -670,31 +644,10 @@ class _TemperatureOverviewCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (isDemoMode)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    'DEMO',
-                    style: TextStyle(
-                      color: Color(0xFFFDE68A),
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                )
-              else
-                Icon(
-                  isConnected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-                  color: Colors.white70,
-                  size: 18,
-                ),
+              Icon(
+                isConnected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                color: Colors.white70,
+              ),
             ],
           ),
           const SizedBox(height: 16),

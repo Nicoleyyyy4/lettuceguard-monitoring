@@ -55,9 +55,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              provider.isDemoMode
-                                  ? 'Demo history • Simulated readings for testing.'
-                                  : 'Firebase history • Latest ${SensorProvider.historyLimit} stored snapshots by key. Live source: ${provider.liveSource.name}.',
+                              'Firebase history • Latest ${SensorProvider.historyLimit} stored snapshots by key. Live source: ${provider.liveSource.name}.',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: LettuceGuardColors.textSecondary(
@@ -68,16 +66,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           ],
                         ),
                       ),
-                      if (!provider.isDemoMode) ...[
-                        const SizedBox(width: 12),
-                        OutlinedButton.icon(
-                          onPressed: provider.isHistoryLoading
-                              ? null
-                              : provider.refreshHistory,
-                          icon: const Icon(Icons.refresh_rounded, size: 17),
-                          label: const Text('Refresh history'),
-                        ),
-                      ],
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        onPressed: provider.isHistoryLoading
+                            ? null
+                            : provider.refreshHistory,
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: const Text('Refresh history'),
+                      ),
                     ],
                   ),
 
@@ -308,61 +304,63 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 borderRadius: BorderRadius.circular(14),
                 clipBehavior: Clip.antiAlias,
                 child: ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 2,
-                ),
-                leading: Container(
-                  width: 42,
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: param.color.withValues(alpha: isDark ? 0.20 : 0.12),
-                    borderRadius: BorderRadius.circular(10),
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 2,
                   ),
-                  child: Text(
-                    timeStr,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: param.color,
+                  leading: Container(
+                    width: 42,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: param.color.withValues(
+                        alpha: isDark ? 0.20 : 0.12,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      timeStr,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: param.color,
+                      ),
                     ),
                   ),
-                ),
-                title: Text(
-                  param.reading(log),
-                  key: ValueKey('activity-reading-$index'),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: LettuceGuardColors.textPrimary(context),
+                  title: Text(
+                    param.reading(log),
+                    key: ValueKey('activity-reading-$index'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: LettuceGuardColors.textPrimary(context),
+                    ),
                   ),
-                ),
-                subtitle: Text(
-                  '${log.timestampFromHistoryKey ? 'Stored' : 'Recorded'}: ${historyTimestamp(time)}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: LettuceGuardColors.textSecondary(context),
+                  subtitle: Text(
+                    '${log.timestampFromHistoryKey ? 'Stored' : 'Recorded'}: ${historyTimestamp(time)}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: LettuceGuardColors.textSecondary(context),
+                    ),
                   ),
-                ),
-                trailing: val == null
-                    ? const Icon(
-                        Icons.error_outline_rounded,
-                        size: 16,
-                        color: LettuceGuardColors.statusError,
-                      )
-                    : Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: inOptimal
-                              ? LettuceGuardColors.statusOk
-                              : LettuceGuardColors.statusWarning,
+                  trailing: val == null
+                      ? const Icon(
+                          Icons.error_outline_rounded,
+                          size: 16,
+                          color: LettuceGuardColors.statusError,
+                        )
+                      : Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: inOptimal
+                                ? LettuceGuardColors.statusOk
+                                : LettuceGuardColors.statusWarning,
+                          ),
                         ),
-                      ),
                 ),
               ),
             );

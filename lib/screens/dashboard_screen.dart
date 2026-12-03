@@ -76,19 +76,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  void _showModeSnackBar(BuildContext context, SensorProvider provider) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          provider.isDemoMode
-              ? 'Running in Demo / Hardware Simulation Mode'
-              : 'Production mode. Firebase history URL: ${provider.firebaseUrl}',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final provider = SensorProviderScope.of(context);
@@ -223,19 +210,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onPressed: provider.toggleThemeMode,
         ),
         IconButton(
-          icon: Icon(
-            provider.isDemoMode
-                ? Icons.science_rounded
-                : Icons.cloud_done_rounded,
-            color: Colors.white,
-            size: 21,
-          ),
-          tooltip: provider.isDemoMode
-              ? 'Demo / Simulation Mode'
-              : 'Production sensor readings',
-          onPressed: () => _showModeSnackBar(context, provider),
-        ),
-        IconButton(
           icon: const Icon(Icons.logout_rounded, color: Colors.white, size: 21),
           tooltip: 'Sign Out',
           onPressed: () => _handleLogout(context),
@@ -300,7 +274,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: () => _showModeSnackBar(context, provider),
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -312,13 +285,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Row(
               children: [
                 Icon(
-                  provider.isDemoMode
-                      ? Icons.science_rounded
-                      : Icons.cloud_done_rounded,
+                  Icons.cloud_done_rounded,
                   size: 18,
-                  color: provider.isDemoMode
-                      ? LettuceGuardColors.tdsColor
-                      : LettuceGuardColors.statusOk,
+                  color: provider.isConnected
+                      ? LettuceGuardColors.statusOk
+                      : LettuceGuardColors.textSecondary(context),
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -326,7 +297,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        provider.isDemoMode ? 'Demo Mode' : 'Live Production',
+                        'Live Monitoring',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -476,7 +447,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     SensorProvider provider,
   ) {
     final data = provider.currentData;
-    if (!provider.isDemoMode && !data.hasValidTimestamp) {
+    if (!data.hasValidTimestamp || !provider.hasFreshTelemetry) {
       return Column(
         children: [
           const Padding(
@@ -517,7 +488,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          'Waiting for live ESP32 readings. Check the device connection.',
+                          data.hasValidTimestamp
+                              ? 'Last known readings are stale. Last updated: ${data.timestamp.toLocal()}. The ESP32 may be offline; waiting for a fresh update.'
+                              : provider.telemetryStatusMessage,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 14,
@@ -561,8 +534,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
             final welcomeCard = _buildWelcomeCard(context, userName, provider);
             final statusCard = StatusCard(
-              status: data.calculatedStatus,
-              errorCount: provider.unresolvedAlertsCount,
+              status: data.hasCompleteValidSnapshot
+                  ? data.calculatedStatus
+                  : 'ERROR',
+              errorCount:
+                  data.activeErrorCount + data.unavailableParameterCount,
               isConnected: provider.isConnected,
               lastUpdated: data.timestamp,
               onAlertTap: () => setState(() => _currentNavIndex = 2),
@@ -736,13 +712,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'Air Humidity',
-                      value: data.airHumidity.isFinite
+                      value: data.hasValidAirHumidity
                           ? data.airHumidity.toStringAsFixed(1)
                           : 'N/A',
                       unit: '%',
                       icon: Icons.water_drop_rounded,
                       themeColor: LettuceGuardColors.humidityColor,
-                      isError: data.dht22Error,
+                      isError: !data.hasValidAirHumidity,
                       isWarning: data.isAirHumidityOutOfRange,
                       targetRange: '50 - 70%',
                       normalizedProgress: _normalize(data.airHumidity, 0, 100),
@@ -751,13 +727,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'Water Temp',
-                      value: data.waterTemperature.isFinite
+                      value: data.hasValidWaterTemperature
                           ? data.waterTemperature.toStringAsFixed(1)
                           : 'N/A',
                       unit: '°C',
                       icon: Icons.device_thermostat_rounded,
                       themeColor: LettuceGuardColors.waterTempColor,
-                      isError: data.ds18b20Error,
+                      isError: !data.hasValidWaterTemperature,
                       isWarning: data.isWaterTempOutOfRange,
                       targetRange: '18 - 22°C',
                       normalizedProgress: _normalize(
@@ -770,11 +746,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SensorCard(
                       title: 'pH Level',
-                      value: data.ph.isFinite ? data.ph.toStringAsFixed(2) : 'N/A',
+                      value: data.hasValidPh
+                          ? data.ph.toStringAsFixed(2)
+                          : 'N/A',
                       unit: 'pH',
                       icon: Icons.science_rounded,
                       themeColor: LettuceGuardColors.phColor,
-                      isError: data.phError || data.adcSaturation,
+                      isError: !data.hasValidPh || data.adcSaturation,
                       isWarning: data.isPhOutOfRange || data.phUncalibrated,
                       targetRange: '5.5 - 6.5',
                       normalizedProgress: _normalize(data.ph, 3.5, 9.0),
@@ -905,7 +883,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Greenhouse Hydroponic System Online',
+                  provider.isConnected
+                      ? 'Firebase telemetry active'
+                      : 'Waiting for sensor data',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -918,13 +898,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    _MiniTag(
-                      label: provider.isDemoMode ? 'DEMO STREAM' : 'LIVE NODE',
-                      color: provider.isDemoMode
-                          ? LettuceGuardColors.tdsColor
-                          : LettuceGuardColors.primary(context),
-                      isDark: isDark,
-                    ),
                     _MiniTag(
                       label: LettuceGuardConstants.defaultDeviceId,
                       color: LettuceGuardColors.secondaryTeal,

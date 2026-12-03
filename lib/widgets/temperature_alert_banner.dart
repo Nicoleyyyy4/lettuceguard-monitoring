@@ -89,7 +89,10 @@ class TemperatureAlertBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${provider.isDemoMode ? 'DEMO • ' : ''}${event?.title ?? (problem == null ? level.title : 'AIR TEMPERATURE UNAVAILABLE')}',
+                        event?.title ??
+                            (problem == null
+                                ? level.title
+                                : 'AIR TEMPERATURE UNAVAILABLE'),
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13,

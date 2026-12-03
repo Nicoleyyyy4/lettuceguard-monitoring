@@ -1,0 +1,10 @@
+{
+  "title": "LettuceGuard Alert Worker",
+  "description": "Candidate minimum project role for RTDB data REST and FCM; validate access before activation.",
+  "stage": "GA",
+  "includedPermissions": [
+    "firebasedatabase.instances.get",
+    "firebasedatabase.instances.update",
+    "cloudmessaging.messages.create"
+  ]
+}

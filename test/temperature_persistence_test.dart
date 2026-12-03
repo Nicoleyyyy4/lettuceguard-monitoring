@@ -176,7 +176,6 @@ void main() {
     first.dispose();
     final provider = SensorProvider(
       firebaseService: fixture.service(),
-      initialDemoMode: false,
       initialEsp32Url: '',
       clock: () => start.add(const Duration(seconds: 6)),
     );

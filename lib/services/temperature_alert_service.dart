@@ -28,11 +28,9 @@ class TemperatureAlertService {
   TemperatureAlertService({
     this.config = const TemperatureAlertConfig(),
     this.deviceId = LettuceGuardConstants.defaultDeviceId,
-    this.isDemo = false,
   });
   final TemperatureAlertConfig config;
   final String deviceId;
-  final bool isDemo;
   AlertModel? latestEvent;
   DateTime? lastReadingTime;
   int _high = 0, _critical = 0, _low = 0, _recoveries = 0;
@@ -192,7 +190,7 @@ class TemperatureAlertService {
     latestEvent = AlertModel(
       id:
           previous?.id ??
-          'air_temperature_${isDemo ? 'demo_' : ''}${data.timestamp.millisecondsSinceEpoch}',
+          'air_temperature_${data.timestamp.millisecondsSinceEpoch}',
       title: target.title,
       message:
           'Air Temperature: ${data.airTemperature.toStringAsFixed(1)}°C. ${target.action}',
@@ -214,7 +212,6 @@ class TemperatureAlertService {
       resolvedAt: recovering ? data.timestamp : null,
       isAcknowledged: newPeak ? false : previous?.isAcknowledged ?? false,
       acknowledgedAt: newPeak ? null : previous?.acknowledgedAt,
-      isDemo: isDemo,
       revision: (previous?.revision ?? 0) + 1,
       peakPriority: peak,
       presentedPriority: previous?.presentedPriority ?? 0,
@@ -250,13 +247,8 @@ class TemperatureAlertService {
     Map<String, dynamic> json, {
     TemperatureAlertConfig config = const TemperatureAlertConfig(),
     String deviceId = LettuceGuardConstants.defaultDeviceId,
-    bool isDemo = false,
   }) {
-    final service = TemperatureAlertService(
-      config: config,
-      deviceId: deviceId,
-      isDemo: isDemo,
-    );
+    final service = TemperatureAlertService(config: config, deviceId: deviceId);
     service.version = (json['version'] as num?)?.toInt() ?? 0;
     service.lastReadingTime = SensorData.parseTimestamp(
       json['lastReadingTime'],

@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Device provisioning and local tool state; never commit hardware credentials.
+firmware/lettuce_guard_esp32/secrets.local.h
+.wrangler/

@@ -32,14 +32,14 @@ subprojects {
         val android = project.extensions.findByName("android") as? com.android.build.api.dsl.CommonExtension
         android?.apply {
             buildToolsVersion = "36.0.0"
-            compileSdk = 34
+            compileSdk = 36
         }
     } else {
         afterEvaluate {
             val android = project.extensions.findByName("android") as? com.android.build.api.dsl.CommonExtension
             android?.apply {
                 buildToolsVersion = "36.0.0"
-                compileSdk = 34
+                compileSdk = 36
             }
         }
     }

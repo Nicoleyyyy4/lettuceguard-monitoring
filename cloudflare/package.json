@@ -1,0 +1,18 @@
+{
+  "name": "lettuceguard-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "test:runtime": "node scripts/run-node.mjs --test test/runtime.test.mjs",
+    "build:dry": "node scripts/wrangler.mjs deploy --dry-run --outdir .build",
+    "dev": "node scripts/wrangler.mjs dev --local --test-scheduled",
+    "wrangler": "node scripts/wrangler.mjs",
+    "measure:bandwidth": "node scripts/measure-bandwidth.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261127.1-beta",
+    "node": "22.22.2",
+    "wrangler": "4.169.1"
+  }
+}

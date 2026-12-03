@@ -180,7 +180,7 @@ class _TemperatureDialog extends StatelessWidget {
           child: Icon(Icons.warning_amber_rounded, color: color, size: 32),
         ),
         title: Text(
-          '${event.isDemo ? 'DEMO • ' : ''}${event.title}',
+          event.title,
           textAlign: TextAlign.center,
           style: TextStyle(
             color: color,

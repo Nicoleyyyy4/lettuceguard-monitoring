@@ -5,20 +5,19 @@ import 'package:http/http.dart' as http;
 import '../models/sensor_model.dart';
 import '../models/alert_model.dart';
 import '../services/firebase_service.dart';
-import '../services/mock_sensor_service.dart';
 import '../utils/constants.dart';
 import '../models/temperature_level.dart';
 import '../services/temperature_alert_service.dart';
 
 enum LiveSensorSource { firebase, esp32 }
 
-/// Core provider managing real-time sensor streams, alerts, history, theme mode, and mock hardware diagnostics.
+/// Core provider managing real-time Firebase sensor streams, alerts and history.
 class SensorProvider extends ChangeNotifier {
   FirebaseService _firebaseService;
-  final MockSensorService _mockService = MockSensorService();
   final TemperatureAlertConfig temperatureConfig;
   final DateTime Function() _clock;
   final Stream<SensorData>? _sensorStreamOverride;
+  final bool _enableClientAlertSimulationForTests;
   late TemperatureAlertService _temperature;
   late LiveSensorSource _liveSource;
   final List<TemperatureOperation> _temperaturePending = [];
@@ -40,14 +39,14 @@ class SensorProvider extends ChangeNotifier {
   int _duplicateHistoryRecords = 0;
   static const int historyLimit = 100;
 
-  bool _isDemoMode = true;
   bool _isConnected = false;
+  String? _lastTelemetryError;
   ThemeMode _themeMode = ThemeMode.light;
 
   String _firebaseUrl = LettuceGuardConstants.defaultFirebaseUrl;
   String _esp32Url = 'http://192.168.1.13/sensors';
 
-  SensorData _currentData = SensorData.mock();
+  SensorData _currentData = SensorData.fromJson({});
   List<SensorData> _history = [];
   final List<AlertModel> _alerts = [];
 
@@ -55,13 +54,15 @@ class SensorProvider extends ChangeNotifier {
     String? initialFirebaseUrl,
     String? initialEsp32Url,
     FirebaseService? firebaseService,
-    bool initialDemoMode = true,
     LiveSensorSource? initialLiveSource,
     this.temperatureConfig = const TemperatureAlertConfig(),
     DateTime Function()? clock,
     Stream<SensorData>? sensorStreamOverride,
+    bool enableClientAlertSimulationForTests = false,
   }) : _clock = clock ?? DateTime.now,
        _sensorStreamOverride = sensorStreamOverride,
+       _enableClientAlertSimulationForTests =
+           enableClientAlertSimulationForTests,
        _firebaseUrl =
            initialFirebaseUrl ?? LettuceGuardConstants.defaultFirebaseUrl,
        _esp32Url = initialEsp32Url ?? 'http://192.168.1.13/sensors',
@@ -71,7 +72,6 @@ class SensorProvider extends ChangeNotifier {
              firebaseDbUrl:
                  initialFirebaseUrl ?? LettuceGuardConstants.defaultFirebaseUrl,
            ) {
-    _isDemoMode = initialDemoMode;
     _liveSource =
         initialLiveSource ??
         (initialEsp32Url == null
@@ -97,13 +97,39 @@ class SensorProvider extends ChangeNotifier {
   SensorData get currentData => _currentData;
   List<SensorData> get history => _history;
   List<AlertModel> get alerts => _alerts;
-  bool get isDemoMode => _isDemoMode;
-  bool get isConnected => _isConnected;
+  bool get isConnected => _isConnected && hasFreshTelemetry;
+  String get telemetryStatusMessage {
+    final error = _lastTelemetryError ?? '';
+    if (error.contains('SocketException') ||
+        error.contains('Failed host lookup')) {
+      return 'Internet connection unavailable. Check Wi-Fi or mobile data.';
+    }
+    if (error.contains('HTTP 401') || error.contains('HTTP 403')) {
+      return 'Firebase denied access. Check sign-in and database permissions.';
+    }
+    if (error.contains('No current Firebase sensor snapshot')) {
+      return 'No current Firebase sensor snapshot. The ESP32 may be offline.';
+    }
+    if (error.isNotEmpty) {
+      return 'Firebase connection unavailable. Retrying automatically.';
+    }
+    return 'Waiting for sensor data from Firebase and the ESP32.';
+  }
+
+  bool get hasFreshTelemetry =>
+      _currentData.hasValidTimestamp &&
+      !_currentData.timestampFromHistoryKey &&
+      !_currentData.timestamp.isAfter(
+        _clock().add(const Duration(seconds: 5)),
+      ) &&
+      _clock().difference(_currentData.timestamp) <=
+          LettuceGuardConstants.temperatureMaxAge;
+  DateTime? get lastUpdated =>
+      _currentData.hasValidTimestamp ? _currentData.timestamp : null;
   ThemeMode get themeMode => _themeMode;
   bool get isDarkMode => _themeMode == ThemeMode.dark;
   String get firebaseUrl => _firebaseUrl;
   String get esp32Url => _esp32Url;
-  MockSensorService get mockService => _mockService;
   bool get isHistoryLoading => _isHistoryLoading;
   String? get historyError => _historyError;
   int get skippedHistoryRecords => _skippedHistoryRecords;
@@ -122,18 +148,16 @@ class SensorProvider extends ChangeNotifier {
 
   String? get temperatureSyncError => _temperatureSyncError;
   bool get temperatureReadyForPopup =>
-      _isDemoMode || _temperatureRestored || _temperatureSyncError != null;
+      _temperatureRestored || _temperatureSyncError != null;
   String? get temperatureDataProblem => !_isConnected
       ? 'Sensor connection unavailable; recovery cannot be confirmed.'
       : _temperature.validationProblem(_currentData, _clock());
-  bool get hasPendingTemperatureSync =>
-      !_isDemoMode && _temperaturePending.isNotEmpty;
+  bool get hasPendingTemperatureSync => _temperaturePending.isNotEmpty;
 
   void _resetTemperatureState() {
     _temperature = TemperatureAlertService(
       config: temperatureConfig,
       deviceId: _firebaseService.deviceId,
-      isDemo: _isDemoMode,
     );
     _temperaturePending.clear();
     _persistedTemperatureIds.clear();
@@ -156,13 +180,33 @@ class SensorProvider extends ChangeNotifier {
   void _applyTemperature(TemperatureOperation operation) {
     final before = _temperature.version;
     _upsertTemperature(_temperature.apply(operation));
-    if (!_isDemoMode && _temperature.version != before) {
+    if (_temperature.version != before) {
       _temperaturePending.add(operation);
       unawaited(syncTemperatureAlerts());
     }
   }
 
   void acknowledgeTemperatureAlert(String id, {int? priority}) {
+    final systemIndex = _alerts.indexWhere(
+      (alert) =>
+          alert.id == id &&
+          (alert.alertKey != null || !alert.isTemperatureAlert),
+    );
+    if (systemIndex >= 0) {
+      final alert = _alerts[systemIndex];
+      if (!alert.isAcknowledged) {
+        final at = _clock();
+        final updated = alert.copyWith(
+          isAcknowledged: true,
+          acknowledgedAt: at,
+          revision: alert.revision + 1,
+        );
+        _alerts[systemIndex] = updated;
+        unawaited(_firebaseService.acknowledgeServerAlert(alert, at));
+      }
+      notifyListeners();
+      return;
+    }
     final waterIndex = _alerts.indexWhere(
       (alert) => alert.id == id && alert.isWaterTemperatureAlert,
     );
@@ -182,6 +226,30 @@ class SensorProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final eventIndex = _alerts.indexWhere(
+      (alert) =>
+          alert.id == id && alert.isTemperatureAlert && !alert.isResolved,
+    );
+    if (eventIndex >= 0 && !_enableClientAlertSimulationForTests) {
+      final alert = _alerts[eventIndex];
+      if (!alert.isAcknowledged) {
+        final at = _clock();
+        _alerts[eventIndex] = alert.copyWith(
+          isAcknowledged: true,
+          acknowledgedAt: at,
+          revision: alert.revision + 1,
+        );
+        unawaited(
+          _firebaseService.requestTemperatureAcknowledgment(
+            id,
+            at,
+            priority ?? alert.peakPriority,
+          ),
+        );
+      }
+      notifyListeners();
+      return;
+    }
     _applyTemperature(
       TemperatureOperation.action('acknowledge', id, priority, _clock()),
     );
@@ -189,6 +257,25 @@ class SensorProvider extends ChangeNotifier {
   }
 
   void markTemperaturePopupPresented(String id, int priority) {
+    final serverIndex = _alerts.indexWhere(
+      (alert) => alert.id == id && alert.alertKey != null,
+    );
+    if (serverIndex >= 0) {
+      final alert = _alerts[serverIndex];
+      if (priority > alert.presentedPriority) {
+        final at = _clock();
+        final updated = alert.copyWith(
+          presentedPriority: priority,
+          revision: alert.revision + 1,
+        );
+        _alerts[serverIndex] = updated;
+        unawaited(
+          _firebaseService.markServerAlertPresented(alert, priority, at),
+        );
+      }
+      notifyListeners();
+      return;
+    }
     final waterIndex = _alerts.indexWhere(
       (alert) => alert.id == id && alert.isWaterTemperatureAlert,
     );
@@ -212,6 +299,25 @@ class SensorProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final eventIndex = _alerts.indexWhere(
+      (alert) =>
+          alert.id == id && alert.isTemperatureAlert && !alert.isResolved,
+    );
+    if (eventIndex >= 0 && !_enableClientAlertSimulationForTests) {
+      final alert = _alerts[eventIndex];
+      if (priority > alert.presentedPriority) {
+        final at = _clock();
+        _alerts[eventIndex] = alert.copyWith(
+          presentedPriority: priority,
+          revision: alert.revision + 1,
+        );
+        unawaited(
+          _firebaseService.requestTemperaturePresentation(id, at, priority),
+        );
+      }
+      notifyListeners();
+      return;
+    }
     _applyTemperature(
       TemperatureOperation.action('presented', id, priority, _clock()),
     );
@@ -225,7 +331,9 @@ class SensorProvider extends ChangeNotifier {
       deviceId: _firebaseService.deviceId,
     );
     _alerts.removeWhere(
-      (a) => a.isTemperatureAlert && !_persistedTemperatureIds.contains(a.id),
+      (a) =>
+          a.alertType == 'air_temperature' &&
+          !_persistedTemperatureIds.contains(a.id),
     );
     _upsertTemperature(_temperature.latestEvent);
     // Rebase unsent operations onto the latest server state after a concurrent write.
@@ -235,7 +343,7 @@ class SensorProvider extends ChangeNotifier {
   }
 
   Future<void> syncTemperatureAlerts() async {
-    if (_disposed || _isDemoMode || _temperatureFlushing) return;
+    if (_disposed || _temperatureFlushing) return;
     final generation = _sourceGeneration;
     final service = _firebaseService;
     _temperatureFlushing = true;
@@ -251,8 +359,14 @@ class SensorProvider extends ChangeNotifier {
           _upsertTemperature(event);
         }
         _adoptTemperatureState(state);
+        final serverAlerts = await service.fetchServerAlerts();
+        if (_disposed || generation != _sourceGeneration) return;
+        for (final alert in serverAlerts) {
+          _upsertTemperature(alert);
+        }
         _temperatureRestored = true;
-        if (temperatureDataProblem != null) {
+        if (temperatureDataProblem != null &&
+            _enableClientAlertSimulationForTests) {
           _applyTemperature(
             TemperatureOperation.action('unavailable', null, null, _clock()),
           );
@@ -286,22 +400,18 @@ class SensorProvider extends ChangeNotifier {
   void updateLiveSource(LiveSensorSource source) {
     if (_liveSource == source) return;
     _liveSource = source;
-    if (!_isDemoMode) {
-      _currentData = SensorData.fromJson({});
-      _isConnected = false;
-      _temperature.invalidate();
-      _startDataStream();
-    }
+    _currentData = SensorData.fromJson({});
+    _isConnected = false;
+    _temperature.invalidate();
+    _startDataStream();
     notifyListeners();
   }
 
   int get unresolvedAlertsCount => _alerts.where((a) => !a.isResolved).length;
 
   void _init() {
-    _history = _isDemoMode
-        ? List.unmodifiable(_mockService.generateMockHistory(count: 24))
-        : [];
-    if (!_isDemoMode) _currentData = SensorData.fromJson({});
+    _history = [];
+    _currentData = SensorData.fromJson({});
     _startDataStream();
   }
 
@@ -321,7 +431,6 @@ class SensorProvider extends ChangeNotifier {
   void _startDataStream() {
     final generation = ++_sourceGeneration;
     _subscription?.cancel();
-    _mockService.stop();
     _wifiPollTimer?.cancel();
     _historyPollTimer?.cancel();
     _isHistoryLoading = false;
@@ -334,19 +443,12 @@ class SensorProvider extends ChangeNotifier {
             _onNewSensorData(data);
           }
         },
-        onError: (_) {
+        onError: (error) {
           if (!_disposed && generation == _sourceGeneration) {
-            _sensorUnavailable();
+            _sensorUnavailable(error);
           }
         },
       );
-    } else if (_isDemoMode) {
-      _isConnected = true;
-      _subscription = _mockService.getSensorStream().listen((data) {
-        if (!_disposed && generation == _sourceGeneration) {
-          _onNewSensorData(data);
-        }
-      });
     } else if (_liveSource == LiveSensorSource.firebase) {
       _isConnected = false;
       _subscription = _firebaseService.getSensorStream().listen(
@@ -356,34 +458,53 @@ class SensorProvider extends ChangeNotifier {
             _onNewSensorData(data);
           }
         },
-        onError: (_) {
+        onError: (error) {
           if (!_disposed && generation == _sourceGeneration) {
-            _sensorUnavailable();
+            _sensorUnavailable(error);
           }
         },
       );
     } else {
       _startWifiPolling();
     }
-    if (!_isDemoMode) {
+    refreshHistory();
+    unawaited(syncTemperatureAlerts());
+    unawaited(refreshServerAlerts());
+    _historyPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       refreshHistory();
+      unawaited(refreshServerAlerts());
+      // Also refresh acknowledgments made by another foreground client.
+      if (!_temperatureFlushing && _temperaturePending.isEmpty) {
+        _temperatureRestored = false;
+      }
       unawaited(syncTemperatureAlerts());
-      _historyPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-        refreshHistory();
-        // Also refresh acknowledgments made by another foreground client.
-        if (!_temperatureFlushing && _temperaturePending.isEmpty) {
-          _temperatureRestored = false;
-        }
-        unawaited(syncTemperatureAlerts());
-      });
+    });
+  }
+
+  Future<void> refreshServerAlerts() async {
+    if (_disposed) return;
+    final generation = _sourceGeneration;
+    try {
+      final events = await _firebaseService.fetchServerAlerts();
+      if (_disposed || generation != _sourceGeneration) return;
+      for (final alert in events) {
+        _upsertTemperature(alert);
+      }
+      notifyListeners();
+    } catch (_) {
+      // Telemetry errors are already shown in the dashboard. Keep the last alert
+      // feed available while Firebase is temporarily unavailable.
     }
   }
 
-  void _sensorUnavailable() {
+  void _sensorUnavailable([Object? error]) {
     _isConnected = false;
-    _applyTemperature(
-      TemperatureOperation.action('unavailable', null, null, _clock()),
-    );
+    _lastTelemetryError = error?.toString();
+    if (_enableClientAlertSimulationForTests) {
+      _applyTemperature(
+        TemperatureOperation.action('unavailable', null, null, _clock()),
+      );
+    }
     notifyListeners();
   }
 
@@ -397,7 +518,7 @@ class SensorProvider extends ChangeNotifier {
   }
 
   Future<void> fetchEsp32Data() async {
-    if (_isDemoMode || _disposed) return;
+    if (_disposed) return;
     final generation = _sourceGeneration;
     try {
       final uri = Uri.tryParse(_esp32Url);
@@ -438,21 +559,22 @@ class SensorProvider extends ChangeNotifier {
         });
 
         _isConnected = true;
+        _lastTelemetryError = null;
         _onNewSensorData(newData);
       } else {
-        _sensorUnavailable();
+        _sensorUnavailable(
+          StateError('Local ESP32 HTTP ${response.statusCode}'),
+        );
       }
     } catch (e) {
       if (_disposed || generation != _sourceGeneration) return;
-      _sensorUnavailable();
+      _sensorUnavailable(e);
     }
   }
 
   /// Only persisted Firebase snapshots populate production history.
   Future<void> refreshHistory() async {
-    if (_disposed ||
-        _isDemoMode ||
-        _historyRequestGeneration == _sourceGeneration) {
+    if (_disposed || _historyRequestGeneration == _sourceGeneration) {
       return;
     }
     final generation = _sourceGeneration;
@@ -485,29 +607,18 @@ class SensorProvider extends ChangeNotifier {
 
   void updateEsp32Url(String url) {
     _esp32Url = url;
-    if (!_isDemoMode) {
-      _startDataStream();
-    }
+    _startDataStream();
     notifyListeners();
   }
 
   void _onNewSensorData(SensorData data) {
     _currentData = data;
+    _lastTelemetryError = null;
 
-    if (_isDemoMode &&
-        (_history.isEmpty ||
-            data.timestamp.difference(_history.last.timestamp).inSeconds >
-                15)) {
-      final updated = [..._history, data];
-      _history = List.unmodifiable(
-        updated.skip(
-          updated.length > historyLimit ? updated.length - historyLimit : 0,
-        ),
-      );
+    if (_enableClientAlertSimulationForTests) {
+      _applyTemperature(TemperatureOperation.reading(data, _clock()));
+      _evaluateSystemAlerts(data);
     }
-
-    _applyTemperature(TemperatureOperation.reading(data, _clock()));
-    _evaluateSystemAlerts(data);
     notifyListeners();
   }
 
@@ -666,7 +777,7 @@ class SensorProvider extends ChangeNotifier {
           measuredTemperature: data.waterTemperature,
           configuredThreshold: LettuceGuardConstants.waterPumpStartTemp,
           readingTimestamp: at,
-          isDemo: _isDemoMode,
+          isDemo: false,
           revision: 1,
           peakPriority: TemperatureLevel.critical.priority,
           transitions: [
@@ -768,92 +879,17 @@ class SensorProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleDemoMode(bool value) {
-    if (_isDemoMode == value) return;
-    _isDemoMode = value;
-    _isConnected = false;
-    _historyError = null;
-    _skippedHistoryRecords = 0;
-    _duplicateHistoryRecords = 0;
-    _alerts.clear();
-    _history = value
-        ? List.unmodifiable(_mockService.generateMockHistory(count: 24))
-        : [];
-    _currentData = value ? SensorData.mock() : SensorData.fromJson({});
-    _resetTemperatureState();
-    _startDataStream();
-    notifyListeners();
-  }
-
   void updateFirebaseUrl(String url) {
     _firebaseUrl = url;
     _firebaseService.dispose();
     _firebaseService = FirebaseService(firebaseDbUrl: url);
-    if (!_isDemoMode) {
-      _alerts.clear();
-      _resetTemperatureState();
-      _history = [];
-      _historyError = null;
-      _skippedHistoryRecords = 0;
-      _duplicateHistoryRecords = 0;
-      _startDataStream();
-    }
-    notifyListeners();
-  }
-
-  void setDemoAirTemperature(double value) {
-    if (!_isDemoMode) {
-      throw StateError(
-        'Temperature simulation is available only in demo mode.',
-      );
-    }
-    if (!value.isFinite || value < -40 || value > 80) {
-      throw ArgumentError.value(value);
-    }
-    _mockService.baseAirTemp = value;
-    notifyListeners();
-  }
-
-  void setDemoWaterTemperature(double value) {
-    if (!_isDemoMode) {
-      throw StateError(
-        'Temperature simulation is available only in demo mode.',
-      );
-    }
-    if (!value.isFinite || value < -55 || value > 125) {
-      throw ArgumentError.value(value);
-    }
-    _mockService.baseWaterTemp = value;
-    notifyListeners();
-  }
-
-  void setDht22Error(bool err) {
-    _mockService.forceDht22Error = err;
-    notifyListeners();
-  }
-
-  void setDs18b20Error(bool err) {
-    _mockService.forceDs18b20Error = err;
-    notifyListeners();
-  }
-
-  void setPhError(bool err) {
-    _mockService.forcePhError = err;
-    notifyListeners();
-  }
-
-  void setUltrasonicError(bool err) {
-    _mockService.forceUltrasonicError = err;
-    notifyListeners();
-  }
-
-  void setAdcSaturation(bool err) {
-    _mockService.forceAdcSaturation = err;
-    notifyListeners();
-  }
-
-  void setPhUncalibrated(bool err) {
-    _mockService.forcePhUncalibrated = err;
+    _alerts.clear();
+    _resetTemperatureState();
+    _history = [];
+    _historyError = null;
+    _skippedHistoryRecords = 0;
+    _duplicateHistoryRecords = 0;
+    _startDataStream();
     notifyListeners();
   }
 
@@ -866,7 +902,6 @@ class SensorProvider extends ChangeNotifier {
     _historyPollTimer?.cancel();
     _temperatureWatchdog?.cancel();
     _firebaseService.dispose();
-    _mockService.dispose();
     super.dispose();
   }
 }

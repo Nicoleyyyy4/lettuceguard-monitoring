@@ -154,6 +154,40 @@ class SensorData {
       airTemperature.isFinite &&
       airTemperature >= -40 &&
       airTemperature <= 80;
+  bool get hasValidAirHumidity =>
+      !dht22Error &&
+      airHumidity.isFinite &&
+      airHumidity >= 0 &&
+      airHumidity <= 100;
+  bool get hasValidWaterTemperature =>
+      !ds18b20Error &&
+      waterTemperature.isFinite &&
+      waterTemperature >= -55 &&
+      waterTemperature <= 125 &&
+      waterTemperature != -127 &&
+      waterTemperature != 85;
+  bool get hasValidPh =>
+      !phError && !phUncalibrated && ph.isFinite && ph >= 0 && ph <= 14;
+  bool get hasValidWaterLevel =>
+      !ultrasonicError &&
+      waterLevelPct.isFinite &&
+      waterLevelPct >= 0 &&
+      waterLevelPct <= 100;
+  bool get hasCompleteValidSnapshot =>
+      hasValidAirTemperature &&
+      hasValidAirHumidity &&
+      hasValidWaterTemperature &&
+      hasValidPh &&
+      hasValidTds &&
+      hasValidWaterLevel;
+  int get unavailableParameterCount => [
+    hasValidAirTemperature,
+    hasValidAirHumidity,
+    hasValidWaterTemperature,
+    hasValidPh,
+    hasValidTds,
+    hasValidWaterLevel,
+  ].where((valid) => !valid).length;
 
   /// Convert readings to the existing Firebase payload; missing numbers are null.
   Map<String, dynamic> toJson() {
@@ -184,38 +218,6 @@ class SensorData {
       },
       'timestamp': hasValidTimestamp ? timestamp.millisecondsSinceEpoch : null,
     };
-  }
-
-  /// Default mock sensor readings for demonstration and offline testing
-  factory SensorData.mock({
-    double airTemp = 23.5,
-    double humidity = 62.0,
-    double waterTemp = 20.2,
-    double phValue = 6.1,
-    double tdsValue = 720.0,
-    double levelPct = 85.0,
-    double levelCm = 4.5,
-    bool dht22Err = false,
-    bool ds18b20Err = false,
-    bool phErr = false,
-    bool ultrasonicErr = false,
-    bool adcSat = false,
-  }) {
-    return SensorData(
-      airTemperature: airTemp,
-      airHumidity: humidity,
-      waterTemperature: waterTemp,
-      ph: phValue,
-      tds: tdsValue,
-      waterLevelPct: levelPct,
-      waterLevelCm: levelCm,
-      timestamp: DateTime.now(),
-      dht22Error: dht22Err,
-      ds18b20Error: ds18b20Err,
-      phError: phErr,
-      ultrasonicError: ultrasonicErr,
-      adcSaturation: adcSat,
-    );
   }
 
   // --- Parameter Health Checks & Computed Properties ---

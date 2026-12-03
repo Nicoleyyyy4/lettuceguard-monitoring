@@ -1,0 +1,14 @@
+{
+  "name": "lettuceguard-functions",
+  "private": true,
+  "engines": { "node": "22" },
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test",
+    "lint": "node --check src/index.js && node --check src/temperature_detector.js && node --check src/system_alert_detector.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.2.0",
+    "firebase-functions": "^7.4.0"
+  }
+}

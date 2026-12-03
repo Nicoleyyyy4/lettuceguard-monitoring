@@ -7,7 +7,7 @@ import 'history_test_helpers.dart';
 class DetectorHarness {
   DetectorHarness({
     TemperatureAlertConfig config = const TemperatureAlertConfig(),
-  }) : detector = TemperatureAlertService(config: config, isDemo: true);
+  }) : detector = TemperatureAlertService(config: config);
   TemperatureAlertService detector;
   DateTime now = DateTime.utc(2026, 11, 23, 1);
   SensorData sample(double temperature, {bool error = false}) =>
@@ -222,19 +222,13 @@ void main() {
       final h = DetectorHarness()
         ..read(32)
         ..read(32);
-      h.detector = TemperatureAlertService.fromJson(
-        h.detector.toJson(),
-        isDemo: true,
-      );
+      h.detector = TemperatureAlertService.fromJson(h.detector.toJson());
       h.read(32);
       final id = h.detector.latestEvent!.id;
       h.detector.apply(
         TemperatureOperation.action('acknowledge', id, 3, h.now),
       );
-      h.detector = TemperatureAlertService.fromJson(
-        h.detector.toJson(),
-        isDemo: true,
-      );
+      h.detector = TemperatureAlertService.fromJson(h.detector.toJson());
       h.read(32);
       expect(h.detector.latestEvent!.id, id);
       expect(h.detector.latestEvent!.isAcknowledged, isTrue);

@@ -209,6 +209,142 @@ class FirebaseService {
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
   }
 
+  Future<List<AlertModel>> fetchServerAlerts({int limit = 100}) async {
+    final raw = await _get('alerts/events', {
+      'orderBy': '"\$key"',
+      'limitToLast': '$limit',
+    });
+    if (raw == null) return [];
+    if (raw is! Map) {
+      throw const FormatException('Invalid server alert history.');
+    }
+    return raw.entries
+        .where((entry) => entry.value is Map)
+        .map(
+          (entry) => AlertModel.fromJson(
+            Map<String, dynamic>.from(entry.value),
+            entry.key.toString(),
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+  }
+
+  Future<void> acknowledgeServerAlert(AlertModel alert, DateTime at) async {
+    final uri = await _authorizedAlertUri('alerts');
+    final updates = <String, Object?>{
+      'events/${alert.id}/isAcknowledged': true,
+      'events/${alert.id}/acknowledgedAt': at.millisecondsSinceEpoch,
+    };
+    if (alert.alertKey != null) {
+      updates['system_state/active/${alert.alertKey}/isAcknowledged'] = true;
+      updates['system_state/active/${alert.alertKey}/acknowledgedAt'] =
+          at.millisecondsSinceEpoch;
+      updates['events/${alert.id}/revision'] = alert.revision + 1;
+      updates['system_state/active/${alert.alertKey}/revision'] =
+          alert.revision + 1;
+    }
+    final response = await _client
+        .patch(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(updates),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Server alert acknowledgment failed (HTTP ${response.statusCode}).',
+      );
+    }
+  }
+
+  Future<void> requestTemperatureAcknowledgment(
+    String eventId,
+    DateTime at,
+    int priority,
+  ) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      throw StateError('Sign in is required to acknowledge alerts.');
+    }
+    final requestId = '${at.millisecondsSinceEpoch}_$priority';
+    final uri = await _authorizedAlertUri(
+      '$temperatureRoot/ack_requests/$eventId/$uid/$requestId',
+    );
+    final response = await _client
+        .put(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'at': at.millisecondsSinceEpoch,
+            'priority': priority,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Temperature alert acknowledgment request failed (HTTP ${response.statusCode}).',
+      );
+    }
+  }
+
+  Future<void> requestTemperaturePresentation(
+    String eventId,
+    DateTime at,
+    int priority,
+  ) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      throw StateError('Sign in is required to update alert presentation.');
+    }
+    final requestId = '${at.millisecondsSinceEpoch}_$priority';
+    final uri = await _authorizedAlertUri(
+      '$temperatureRoot/presentation_requests/$eventId/$uid/$requestId',
+    );
+    final response = await _client
+        .put(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'at': at.millisecondsSinceEpoch,
+            'priority': priority,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Temperature alert presentation request failed (HTTP ${response.statusCode}).',
+      );
+    }
+  }
+
+  Future<void> markServerAlertPresented(
+    AlertModel alert,
+    int priority,
+    DateTime at,
+  ) async {
+    if (alert.alertKey == null) return;
+    final uri = await _authorizedAlertUri('alerts');
+    final updates = <String, Object?>{
+      'events/${alert.id}/presentedPriority': priority,
+      'events/${alert.id}/revision': alert.revision + 1,
+      'system_state/active/${alert.alertKey}/presentedPriority': priority,
+      'system_state/active/${alert.alertKey}/revision': alert.revision + 1,
+    };
+    final response = await _client
+        .patch(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(updates),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Server alert presentation failed (HTTP ${response.statusCode}).',
+      );
+    }
+  }
+
   Future<Uri> _authorizedAlertUri(String path) async {
     final uri = await _uri(path);
     if ((uri.queryParameters['auth'] ?? '').isEmpty) {

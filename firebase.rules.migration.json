@@ -1,0 +1,6 @@
+{
+  "database": {
+    "instance": "lettuceguard-bd1f4-default-rtdb",
+    "rules": "database.rules.proposed.json"
+  }
+}

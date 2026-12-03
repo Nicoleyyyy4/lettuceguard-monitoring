@@ -22,10 +22,14 @@
 #include <DallasTemperature.h>
 #include <ArduinoJson.h>
 #include <string.h>
+#include "device_config.h"
+#include "secure_telemetry.h"
+#include "network_connectivity.h"
 
-// --- Wi-Fi & Firebase Configuration ---
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+// --- Wi-Fi Configuration ---
+const char* WIFI_SSID = LG_WIFI_SSID;
+const char* WIFI_PASSWORD = LG_WIFI_PASSWORD;
+
 
 // Firebase Realtime Database Base URL (without trailing slash)
 const char* FIREBASE_HOST = "https://lettuceguard-bd1f4-default-rtdb.firebaseio.com";
@@ -69,7 +73,6 @@ DallasTemperature ds18b20(&oneWire);
 // --- Timing Variables ---
 unsigned long lastSampleTime = 0;
 const unsigned long SAMPLE_INTERVAL_MS = 3000; // Update current reading every 3 seconds
-unsigned long lastWifiAttempt = 0;
 bool waterPumpActive = false;
 const char* waterPumpReason = "temperature_normal";
 
@@ -97,20 +100,13 @@ void setup() {
   dht.begin();
   ds18b20.begin();
 
-  // Start Wi-Fi without blocking local pump control while the network connects.
-  connectWiFi();
-  lastWifiAttempt = millis();
+  reportControllerReset();
+  // One dedicated task owns Wi-Fi, diagnostics, clock and Firebase recovery.
+  startSecureTelemetry();
 }
 
 void loop() {
   unsigned long currentMillis = millis();
-
-  // Retry Wi-Fi in the background; pump automation continues while offline.
-  if (WiFi.status() != WL_CONNECTED &&
-      currentMillis - lastWifiAttempt >= 10000) {
-    lastWifiAttempt = currentMillis;
-    connectWiFi();
-  }
 
   // 1. Regular Sampling & Current Payload Push
   if (currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS) {
@@ -123,12 +119,6 @@ void loop() {
     lastHistoryTime = currentMillis;
     processAndSendSensorData(true);
   }
-}
-
-void connectWiFi() {
-  Serial.print("Starting Wi-Fi connection to: ");
-  Serial.println(WIFI_SSID);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
 void processAndSendSensorData(bool isHistorySnapshot) {
@@ -223,39 +213,26 @@ void processAndSendSensorData(bool isHistorySnapshot) {
   JsonObject serverTimestamp = doc.createNestedObject("timestamp");
   serverTimestamp[".sv"] = "timestamp";
 
+  if (doc.overflowed()) {
+    Serial.println("Telemetry JSON capacity exceeded; local controller continues");
+    return;
+  }
   String jsonString;
   serializeJson(doc, jsonString);
 
-  Serial.print("Generated Payload: ");
-  Serial.println(jsonString);
-
-  // --- Push Payload to Firebase Realtime DB ---
-  if (WiFi.status() == WL_CONNECTED) {
-    HTTPClient http;
-    String endpoint;
-
-    if (isHistorySnapshot) {
-      // POST to /devices/lettuceguard_node_01/history.json
-      endpoint = String(FIREBASE_HOST) + "/devices/" + DEVICE_ID + "/history.json";
-      if (strlen(FIREBASE_AUTH) > 0) endpoint += "?auth=" + String(FIREBASE_AUTH);
-
-      http.begin(endpoint);
-      http.addHeader("Content-Type", "application/json");
-      int httpCode = http.POST(jsonString);
-      Serial.printf("Firebase History POST Result Code: %d\n", httpCode);
-      http.end();
-    } else {
-      // PUT to /devices/lettuceguard_node_01/current.json
-      endpoint = String(FIREBASE_HOST) + "/devices/" + DEVICE_ID + "/current.json";
-      if (strlen(FIREBASE_AUTH) > 0) endpoint += "?auth=" + String(FIREBASE_AUTH);
-
-      http.begin(endpoint);
-      http.addHeader("Content-Type", "application/json");
-      int httpCode = http.PUT(jsonString);
-      Serial.printf("Firebase Current PUT Result Code: %d\n", httpCode);
-      http.end();
-    }
+  // A locally generated payload is not proof of connected or calibrated probes.
+  // Keep the original values/error flags and avoid flooding Serial every 3s.
+  static bool sampleLogged = false;
+  static unsigned long lastSampleLog = 0;
+  if (!sampleLogged || millis() - lastSampleLog >= 60000) {
+    sampleLogged = true;
+    lastSampleLog = millis();
+    Serial.printf("[sensors] local sample; error_or_uncalibrated=%s; analog probe presence unverified; no cloud acknowledgement implied\n",
+        dht22Error || ds18b20Error || phError || ultrasonicError || tdsError || phUncalibrated ? "yes" : "no_detected_flag");
   }
+
+  // Network/authentication run on a separate task; this copy never waits.
+  queueSecureTelemetry(jsonString.c_str(), isHistorySnapshot);
 }
 
 void setWaterPump(bool active, const char* reason) {
