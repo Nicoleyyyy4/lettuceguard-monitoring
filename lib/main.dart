@@ -12,6 +12,7 @@ import 'screens/settings_screen.dart';
 import 'utils/app_theme.dart';
 import 'utils/colors.dart';
 import 'utils/routes.dart';
+import 'widgets/lettuceguard_logo.dart';
 import 'widgets/temperature_alert_host.dart';
 
 void main() {
@@ -87,32 +88,10 @@ class _FirebaseStartupGateState extends State<FirebaseStartupGate> {
                   ? Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [
-                                LettuceGuardColors.primaryGreenDark,
-                                LettuceGuardColors.primaryGreen,
-                              ],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: LettuceGuardColors.primaryGreen
-                                    .withValues(alpha: 0.24),
-                                blurRadius: 24,
-                                offset: const Offset(0, 10),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.eco_rounded,
-                            size: 40,
-                            color: Colors.white,
-                          ),
+                        const LettuceGuardLogo(
+                          size: 84,
+                          borderRadius: 24,
+                          showShadow: true,
                         ),
                         const SizedBox(height: 20),
                         const SizedBox(

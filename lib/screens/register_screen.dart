@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../utils/colors.dart';
+import '../widgets/lettuceguard_logo.dart';
 import '../utils/responsive.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -284,17 +285,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(
-                          Icons.eco_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
+                      const LettuceGuardLogo(
+                        size: 48,
+                        borderRadius: 14,
+                        showShadow: true,
                       ),
                       const SizedBox(width: 12),
                       const Text(

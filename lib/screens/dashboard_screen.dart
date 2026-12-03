@@ -6,6 +6,9 @@ import '../utils/colors.dart';
 import '../utils/constants.dart';
 import '../utils/responsive.dart';
 import '../utils/routes.dart';
+import '../widgets/ai_interpretation_card.dart';
+import '../widgets/harvest_journey_card.dart';
+import '../widgets/lettuceguard_logo.dart';
 import '../widgets/sensor_card.dart';
 import '../widgets/water_level_card.dart';
 import '../widgets/status_card.dart';
@@ -34,6 +37,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ];
 
   Future<void> _handleLogout(BuildContext context) async {
+    if (_authService.currentUser == null) {
+      Navigator.pushNamed(context, LettuceGuardRoutes.login);
+      return;
+    }
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -80,9 +87,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          provider.isDemoMode
-              ? 'Running in Demo / Hardware Simulation Mode'
-              : 'Production mode. Firebase history URL: ${provider.firebaseUrl}',
+          provider.isConnected
+              ? 'Connected to LettuceGuard live monitoring.'
+              : 'Waiting for live sensor telemetry.',
         ),
         duration: const Duration(seconds: 2),
       ),
@@ -178,14 +185,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       centerTitle: false,
       title: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.eco_rounded, size: 20, color: Colors.white),
-          ),
+          const LettuceGuardLogo(size: 36, borderRadius: 10),
           const SizedBox(width: 10),
           const Flexible(
             child: Column(
@@ -223,16 +223,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onPressed: provider.toggleThemeMode,
         ),
         IconButton(
-          icon: Icon(
-            provider.isDemoMode
-                ? Icons.science_rounded
-                : Icons.cloud_done_rounded,
+          icon: const Icon(
+            Icons.cloud_done_rounded,
             color: Colors.white,
             size: 21,
           ),
-          tooltip: provider.isDemoMode
-              ? 'Demo / Simulation Mode'
-              : 'Production sensor readings',
+          tooltip: 'Live production sensor readings',
           onPressed: () => _showModeSnackBar(context, provider),
         ),
         IconButton(
@@ -247,44 +243,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildSidebarBrandHeader(BuildContext context) {
     return Row(
       children: [
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            gradient: LettuceGuardColors.heroGradient(context),
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: LettuceGuardColors.primaryGreen.withValues(alpha: 0.28),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: const Icon(Icons.eco_rounded, color: Colors.white, size: 24),
-        ),
+        const LettuceGuardLogo(size: 46, borderRadius: 14, showShadow: true),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              const Text(
                 'LettuceGuard',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
-                  color: LettuceGuardColors.textPrimary(context),
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.4,
+                  color: Colors.white,
                 ),
               ),
               Text(
-                'Hydroponic IoT Monitor',
+                'Smart Grow Hub',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  color: LettuceGuardColors.textSecondary(context),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: LettuceGuardColors.accentLightGreen.withValues(
+                    alpha: 0.9,
+                  ),
                 ),
               ),
             ],
@@ -301,45 +286,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children: [
         InkWell(
           onTap: () => _showModeSnackBar(context, provider),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: LettuceGuardColors.surfaceElevated(context),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: LettuceGuardColors.border(context)),
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
             ),
             child: Row(
               children: [
-                Icon(
-                  provider.isDemoMode
-                      ? Icons.science_rounded
-                      : Icons.cloud_done_rounded,
+                const Icon(
+                  Icons.cloud_done_rounded,
                   size: 18,
-                  color: provider.isDemoMode
-                      ? LettuceGuardColors.tdsColor
-                      : LettuceGuardColors.statusOk,
+                  color: LettuceGuardColors.accentLightGreen,
                 ),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        provider.isDemoMode ? 'Demo Mode' : 'Live Production',
+                      const Text(
+                        'System Status',
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: LettuceGuardColors.textPrimary(context),
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
                         ),
                       ),
                       Text(
                         provider.isConnected
                             ? 'Telemetry Active'
-                            : 'Disconnected',
+                            : 'Waiting for Node',
                         style: TextStyle(
                           fontSize: 10.5,
-                          color: LettuceGuardColors.textSecondary(context),
+                          color: Colors.white.withValues(alpha: 0.7),
                         ),
                       ),
                     ],
@@ -351,7 +332,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: provider.isConnected
-                        ? LettuceGuardColors.statusOk
+                        ? LettuceGuardColors.accentLightGreen
                         : LettuceGuardColors.statusError,
                   ),
                 ),
@@ -366,6 +347,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: OutlinedButton.icon(
                 onPressed: provider.toggleThemeMode,
                 style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 10,
@@ -383,18 +366,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(width: 8),
             IconButton.outlined(
-              tooltip: 'Sign Out',
+              tooltip: _authService.currentUser == null ? 'Sign In' : 'Sign Out',
               onPressed: () => _handleLogout(context),
               style: IconButton.styleFrom(
-                side: BorderSide(color: LettuceGuardColors.border(context)),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              icon: const Icon(
-                Icons.logout_rounded,
+              icon: Icon(
+                _authService.currentUser == null
+                    ? Icons.login_rounded
+                    : Icons.logout_rounded,
                 size: 18,
-                color: LettuceGuardColors.statusError,
+                color: _authService.currentUser == null
+                    ? LettuceGuardColors.accentLightGreen
+                    : LettuceGuardColors.accentCoral,
               ),
             ),
           ],
@@ -477,63 +464,78 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ) {
     final data = provider.currentData;
     if (!provider.isDemoMode && !data.hasValidTimestamp) {
-      return Column(
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-            child: TemperatureAlertBanner(),
-          ),
-          Expanded(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Container(
-                    padding: const EdgeInsets.all(28),
-                    decoration: BoxDecoration(
-                      color: LettuceGuardColors.surface(context),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: LettuceGuardColors.border(context),
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: LettuceGuardColors.primary(
-                              context,
-                            ).withValues(alpha: 0.12),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.sensors_rounded,
-                            size: 36,
-                            color: LettuceGuardColors.primary(context),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Waiting for live ESP32 readings. Check the device connection.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: LettuceGuardColors.textPrimary(context),
-                            height: 1.45,
-                          ),
-                        ),
-                      ],
-                    ),
+      final isSignedOut = _authService.currentUser == null;
+      return SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ResponsiveContainer(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const TemperatureAlertBanner(),
+              HarvestJourneyCard(
+                provider: provider,
+                onPredictHarvest: provider.requestAiInterpretation,
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: LettuceGuardColors.surface(context),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: LettuceGuardColors.border(context),
                   ),
                 ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: LettuceGuardColors.primary(
+                          context,
+                        ).withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.sensors_rounded,
+                        size: 32,
+                        color: LettuceGuardColors.primary(context),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isSignedOut
+                          ? 'Sign in with an authorized account to stream live sensor readings from Firebase.'
+                          : 'Waiting for live ESP32 readings. Check the device connection.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: LettuceGuardColors.textPrimary(context),
+                        height: 1.45,
+                      ),
+                    ),
+                    if (isSignedOut) ...[
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: () => Navigator.pushNamed(
+                          context,
+                          LettuceGuardRoutes.login,
+                        ),
+                        icon: const Icon(Icons.login_rounded, size: 17),
+                        label: const Text('Sign In'),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
+              const SizedBox(height: 16),
+              AiInterpretationCard(provider: provider),
+            ],
           ),
-        ],
+        ),
       );
     }
 
@@ -589,6 +591,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const TemperatureAlertBanner(),
+
+                // Motivating Grow Journey & Harvest Countdown Hero Bento
+                HarvestJourneyCard(
+                  provider: provider,
+                  onPredictHarvest: provider.requestAiInterpretation,
+                ),
+                const SizedBox(height: 16),
+
+                // AI Crop & Harvest Insights Card (front and center)
+                AiInterpretationCard(provider: provider),
+                const SizedBox(height: 16),
 
                 // Top Summary Row (Side-by-side on wide screens, stacked on compact)
                 if (isWide)
@@ -919,10 +932,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   runSpacing: 4,
                   children: [
                     _MiniTag(
-                      label: provider.isDemoMode ? 'DEMO STREAM' : 'LIVE NODE',
-                      color: provider.isDemoMode
-                          ? LettuceGuardColors.tdsColor
-                          : LettuceGuardColors.primary(context),
+                      label: 'LIVE NODE',
+                      color: LettuceGuardColors.primary(context),
                       isDark: isDark,
                     ),
                     _MiniTag(

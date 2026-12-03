@@ -169,41 +169,6 @@ class AlertsScreen extends StatelessWidget {
               ),
             ),
           ),
-        if (provider.isDemoMode)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: LettuceGuardColors.tdsColor.withValues(
-                alpha: isDark ? 0.14 : 0.10,
-              ),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: LettuceGuardColors.tdsColor.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.science_outlined,
-                  size: 16,
-                  color: LettuceGuardColors.tdsColor,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'DEMO \u2022 Simulated alerts; never saved to production.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: LettuceGuardColors.textPrimary(context),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         if (alerts.isEmpty)
           Container(
             width: double.infinity,

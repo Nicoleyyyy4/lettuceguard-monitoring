@@ -68,8 +68,8 @@ class LettuceGuardTheme {
         margin: EdgeInsets.zero,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: border, width: 1),
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: border, width: 1.2),
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -135,14 +135,12 @@ class LettuceGuardTheme {
         style: FilledButton.styleFrom(
           backgroundColor: LettuceGuardColors.primaryGreen,
           foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          shape: const StadiumBorder(),
           textStyle: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 14,
-            letterSpacing: 0.3,
+            fontWeight: FontWeight.w800,
+            fontSize: 13.5,
+            letterSpacing: 0.1,
           ),
         ),
       ),
@@ -151,26 +149,22 @@ class LettuceGuardTheme {
           backgroundColor: LettuceGuardColors.primaryGreen,
           foregroundColor: Colors.white,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          shape: const StadiumBorder(),
           textStyle: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 14,
-            letterSpacing: 0.3,
+            fontWeight: FontWeight.w800,
+            fontSize: 13.5,
+            letterSpacing: 0.1,
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: primary,
-          side: BorderSide(color: border, width: 1.2),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          side: BorderSide(color: border, width: 1.3),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
         ),
       ),
       textButtonTheme: TextButtonThemeData(

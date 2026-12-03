@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../models/sensor_model.dart';
 import '../models/alert_model.dart';
+import '../services/deepseek_ai_service.dart';
 import '../services/firebase_service.dart';
 import '../services/mock_sensor_service.dart';
 import '../utils/constants.dart';
@@ -15,6 +18,7 @@ enum LiveSensorSource { firebase, esp32 }
 /// Core provider managing real-time sensor streams, alerts, history, theme mode, and mock hardware diagnostics.
 class SensorProvider extends ChangeNotifier {
   FirebaseService _firebaseService;
+  final DeepSeekAiService _deepSeekService;
   final MockSensorService _mockService = MockSensorService();
   final TemperatureAlertConfig temperatureConfig;
   final DateTime Function() _clock;
@@ -38,16 +42,34 @@ class SensorProvider extends ChangeNotifier {
   String? _historyError;
   int _skippedHistoryRecords = 0;
   int _duplicateHistoryRecords = 0;
-  static const int historyLimit = 100;
+  static const int historyLimit = 1000;
+  static const int maxHistoryLimit = 3000;
+  int _currentHistoryLimit = historyLimit;
+  final Map<String, AiInterpretationResult> _savedAiInterpretations = {};
 
-  bool _isDemoMode = true;
+  bool _isDemoMode = false;
   bool _isConnected = false;
   ThemeMode _themeMode = ThemeMode.light;
 
   String _firebaseUrl = LettuceGuardConstants.defaultFirebaseUrl;
   String _esp32Url = 'http://192.168.1.13/sensors';
 
-  SensorData _currentData = SensorData.mock();
+  String _deepSeekApiKey = DeepSeekAiService.envApiKey;
+  String _deepSeekModel = DeepSeekAiService.defaultModel;
+  AiInterpretationResult? _aiInterpretation;
+  bool _isAiLoading = false;
+  String? _aiError;
+  AiInterpretationResult? _historyAiInterpretation;
+  bool _isHistoryAiLoading = false;
+  String? _historyAiError;
+  String? _historyAiPeriodLabel;
+  bool _isForecastLoading = false;
+  String? _forecastError;
+  String _activeForecastHorizon = '7_days';
+  DateTime _plantingDate = DateTime.now().subtract(const Duration(days: 17));
+  static const int targetHarvestDays = 35;
+
+  SensorData _currentData = SensorData.fromJson({});
   List<SensorData> _history = [];
   final List<AlertModel> _alerts = [];
 
@@ -55,13 +77,24 @@ class SensorProvider extends ChangeNotifier {
     String? initialFirebaseUrl,
     String? initialEsp32Url,
     FirebaseService? firebaseService,
-    bool initialDemoMode = true,
+    DeepSeekAiService? deepSeekService,
+    String? initialDeepSeekApiKey,
+    bool initialDemoMode = false,
     LiveSensorSource? initialLiveSource,
     this.temperatureConfig = const TemperatureAlertConfig(),
     DateTime Function()? clock,
     Stream<SensorData>? sensorStreamOverride,
   }) : _clock = clock ?? DateTime.now,
        _sensorStreamOverride = sensorStreamOverride,
+       _deepSeekService =
+           deepSeekService ??
+           DeepSeekAiService(
+             clock: clock,
+             authTokenProvider: () async => Firebase.apps.isEmpty
+                 ? null
+                 : await FirebaseAuth.instance.currentUser?.getIdToken(),
+           ),
+       _deepSeekApiKey = initialDeepSeekApiKey ?? DeepSeekAiService.envApiKey,
        _firebaseUrl =
            initialFirebaseUrl ?? LettuceGuardConstants.defaultFirebaseUrl,
        _esp32Url = initialEsp32Url ?? 'http://192.168.1.13/sensors',
@@ -103,6 +136,52 @@ class SensorProvider extends ChangeNotifier {
   bool get isDarkMode => _themeMode == ThemeMode.dark;
   String get firebaseUrl => _firebaseUrl;
   String get esp32Url => _esp32Url;
+  String get deepSeekApiKey => _deepSeekApiKey;
+  bool get hasDeepSeekApiKey =>
+      _deepSeekService.usesProxy || _deepSeekApiKey.trim().isNotEmpty;
+  String get deepSeekModel => _deepSeekModel;
+  AiInterpretationResult? get aiInterpretation =>
+      _aiInterpretation ?? _savedAiInterpretations['live'];
+  bool get isAiLoading => _isAiLoading;
+  String? get aiError => _aiError;
+  AiInterpretationResult? get historyAiInterpretation => _historyAiInterpretation;
+  bool get isHistoryAiLoading => _isHistoryAiLoading;
+  String? get historyAiError => _historyAiError;
+  String? get historyAiPeriodLabel => _historyAiPeriodLabel;
+  bool get isForecastLoading => _isForecastLoading;
+  String? get forecastError => _forecastError;
+  String get activeForecastHorizon => _activeForecastHorizon;
+  DateTime get plantingDate => _plantingDate;
+  int get growDay =>
+      (_clock().difference(_plantingDate).inDays + 1).clamp(1, 90);
+  int get daysToHarvest => (targetHarvestDays - growDay).clamp(0, targetHarvestDays);
+  double get harvestProgress => (growDay / targetHarvestDays).clamp(0.0, 1.0);
+  int get cropHealthScore {
+    if (!_currentData.hasValidTimestamp) return 0;
+    var score = 100;
+    if (_currentData.hasSensorError) score -= 18 * _currentData.activeErrorCount;
+    if (_currentData.isAirTempOutOfRange) score -= 12;
+    if (_currentData.isAirHumidityOutOfRange) score -= 8;
+    if (_currentData.isWaterTempOutOfRange) score -= 15;
+    if (_currentData.isPhOutOfRange) score -= 15;
+    if (_currentData.isTdsOutOfRange) score -= 12;
+    if (_currentData.isWaterLevelLow) score -= 15;
+    return score.clamp(10, 100);
+  }
+
+  void setPlantingDate(DateTime date) {
+    _plantingDate = DateTime(date.year, date.month, date.day);
+    notifyListeners();
+  }
+  AiInterpretationResult? savedForecastFor(bool isMonthly) =>
+      savedAiInterpretationFor(isMonthly ? 'forecast_30d' : 'forecast_7d');
+  int get currentHistoryLimit => _currentHistoryLimit;
+  bool get canLoadMoreHistory => _currentHistoryLimit < maxHistoryLimit;
+
+  AiInterpretationResult? savedAiInterpretationFor(String periodKey) {
+    final safeKey = periodKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return _savedAiInterpretations[safeKey];
+  }
   MockSensorService get mockService => _mockService;
   bool get isHistoryLoading => _isHistoryLoading;
   String? get historyError => _historyError;
@@ -461,7 +540,9 @@ class SensorProvider extends ChangeNotifier {
     _isHistoryLoading = true;
     notifyListeners();
     try {
-      final records = await service.fetchHistoryLogs(limit: historyLimit);
+      final records = await service.fetchHistoryLogs(
+        limit: _currentHistoryLimit,
+      );
       if (_disposed || generation != _sourceGeneration) return;
       _history = List.unmodifiable(
         records.where((d) => d.hasValidTimestamp).toList()
@@ -470,6 +551,10 @@ class SensorProvider extends ChangeNotifier {
       _skippedHistoryRecords = service.skippedHistoryRecords;
       _duplicateHistoryRecords = service.duplicateHistoryRecords;
       _historyError = null;
+      final savedAi = await service.fetchAiInterpretations();
+      if (!_disposed && generation == _sourceGeneration && savedAi.isNotEmpty) {
+        _savedAiInterpretations.addAll(savedAi);
+      }
     } catch (_) {
       if (_disposed || generation != _sourceGeneration) return;
       _historyError =
@@ -857,6 +942,159 @@ class SensorProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Updates DeepSeek API key and/or model selection.
+  void updateDeepSeekConfig({String? apiKey, String? model}) {
+    if (apiKey != null) {
+      _deepSeekApiKey = apiKey.trim();
+    }
+    if (model != null && DeepSeekAiService.supportedModels.contains(model)) {
+      _deepSeekModel = model;
+    }
+    _aiError = null;
+    notifyListeners();
+  }
+
+  /// Clears the cached AI interpretation and error state.
+  void clearAiInterpretation() {
+    _aiInterpretation = null;
+    _aiError = null;
+    notifyListeners();
+  }
+
+  /// Requests an AI interpretation of the current sensor readings via DeepSeek.
+  Future<void> requestAiInterpretation() async {
+    if (_isAiLoading || _disposed) return;
+    _isAiLoading = true;
+    _aiError = null;
+    notifyListeners();
+
+    try {
+      final result = await _deepSeekService.interpretSensorData(
+        apiKey: _deepSeekApiKey,
+        currentData: _currentData,
+        history: _history,
+        alerts: _alerts,
+        isDemoMode: _isDemoMode,
+        growDay: growDay,
+        daysToHarvest: daysToHarvest,
+        model: _deepSeekModel,
+      );
+      if (_disposed) return;
+      _aiInterpretation = result;
+      _savedAiInterpretations['live'] = result;
+      _aiError = null;
+      if (!_isDemoMode) {
+        unawaited(_firebaseService.saveAiInterpretation('live', result));
+      }
+    } on DeepSeekAiException catch (error) {
+      if (_disposed) return;
+      _aiError = error.message;
+    } catch (error) {
+      if (_disposed) return;
+      _aiError = 'AI interpretation failed: $error';
+    } finally {
+      if (!_disposed) {
+        _isAiLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Expands the Firebase history fetch limit (1000 -> 2000 -> 3000) and refreshes.
+  Future<void> loadMoreHistory() async {
+    if (!canLoadMoreHistory || _isHistoryLoading || _disposed) return;
+    _currentHistoryLimit = (_currentHistoryLimit + 1000).clamp(
+      historyLimit,
+      maxHistoryLimit,
+    );
+    await refreshHistory();
+  }
+
+  /// Requests an AI interpretation of a historical Firebase dataset / date range.
+  Future<void> requestHistoryAiInterpretation({
+    required List<SensorData> records,
+    required String periodLabel,
+    String? storageKey,
+  }) async {
+    if (_isHistoryAiLoading || _disposed) return;
+    _isHistoryAiLoading = true;
+    _historyAiError = null;
+    _historyAiPeriodLabel = periodLabel;
+    notifyListeners();
+
+    try {
+      final result = await _deepSeekService.interpretHistoryPeriod(
+        apiKey: _deepSeekApiKey,
+        records: records,
+        periodLabel: periodLabel,
+        model: _deepSeekModel,
+      );
+      if (_disposed) return;
+      _historyAiInterpretation = result;
+      if (storageKey != null && storageKey.isNotEmpty) {
+        final safeKey = storageKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+        _savedAiInterpretations[safeKey] = result;
+        if (!_isDemoMode) {
+          unawaited(_firebaseService.saveAiInterpretation(safeKey, result));
+        }
+      }
+      _historyAiError = null;
+    } on DeepSeekAiException catch (error) {
+      if (_disposed) return;
+      _historyAiError = error.message;
+    } catch (error) {
+      if (_disposed) return;
+      _historyAiError = 'Historical AI interpretation failed: $error';
+    } finally {
+      if (!_disposed) {
+        _isHistoryAiLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Requests a 7-day (weekly) or 30-day (monthly) trend forecast via DeepSeek.
+  Future<void> requestTrendForecast({
+    required List<SensorData> records,
+    required bool isMonthly,
+  }) async {
+    if (_isForecastLoading || _disposed) return;
+    final horizon = isMonthly ? '30_days' : '7_days';
+    final storageKey = isMonthly ? 'forecast_30d' : 'forecast_7d';
+    _activeForecastHorizon = horizon;
+    _isForecastLoading = true;
+    _forecastError = null;
+    notifyListeners();
+
+    try {
+      final result = await _deepSeekService.predictTrendHorizon(
+        apiKey: _deepSeekApiKey,
+        records: records,
+        horizon: horizon,
+        growDay: growDay,
+        daysToHarvest: daysToHarvest,
+        model: _deepSeekModel,
+      );
+      if (_disposed) return;
+      _savedAiInterpretations[storageKey] = result;
+      _forecastError = null;
+      if (!_isDemoMode) {
+        unawaited(_firebaseService.saveAiInterpretation(storageKey, result));
+      }
+    } on DeepSeekAiException catch (error) {
+      if (_disposed) return;
+      _forecastError = error.message;
+    } catch (error) {
+      if (_disposed) return;
+      _forecastError = 'Trend forecast failed: $error';
+    } finally {
+      if (!_disposed) {
+        _isForecastLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -866,6 +1104,7 @@ class SensorProvider extends ChangeNotifier {
     _historyPollTimer?.cancel();
     _temperatureWatchdog?.cancel();
     _firebaseService.dispose();
+    _deepSeekService.dispose();
     _mockService.dispose();
     super.dispose();
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/colors.dart';
+import 'lettuceguard_logo.dart';
 
 enum NavigationLayoutMode { bottomBar, rail, sidebar }
 
@@ -138,11 +139,7 @@ class LettuceGuardBottomNav extends StatelessWidget {
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.eco_rounded,
-                color: Colors.white,
-                size: 24,
-              ),
+              child: const LettuceGuardLogo(size: 42, borderRadius: 12),
             ),
             const SizedBox(height: 20),
             Expanded(
@@ -228,15 +225,16 @@ class LettuceGuardBottomNav extends StatelessWidget {
   }
 
   Widget _buildSidebar(BuildContext context) {
-    final primary = LettuceGuardColors.primary(context);
-    final isDark = LettuceGuardColors.isDark(context);
+    const sidebarBg = Color(0xFF072E20);
+    const lime = LettuceGuardColors.accentLightGreen;
 
     return Container(
-      width: 256,
-      decoration: BoxDecoration(
-        color: LettuceGuardColors.sidebar(context),
-        border: Border(
-          right: BorderSide(color: LettuceGuardColors.border(context)),
+      width: 264,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF06271B), sidebarBg, Color(0xFF093626)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
         ),
       ),
       child: SafeArea(
@@ -245,27 +243,27 @@ class LettuceGuardBottomNav extends StatelessWidget {
           children: [
             if (sidebarHeader != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
                 child: sidebarHeader!,
               ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Text(
-                'MONITORING',
+                'GROW HUB',
                 style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                  color: LettuceGuardColors.textSecondary(context),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.4,
+                  color: Colors.white.withValues(alpha: 0.45),
                 ),
               ),
             ),
             const SizedBox(height: 10),
             Expanded(
               child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 itemCount: _items.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 4),
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
                 itemBuilder: (context, i) {
                   final item = _items[i];
                   final selected = i == currentIndex;
@@ -275,24 +273,26 @@ class LettuceGuardBottomNav extends StatelessWidget {
                     color: Colors.transparent,
                     child: InkWell(
                       onTap: () => onTap(i),
-                      borderRadius: BorderRadius.circular(14),
-                      hoverColor: primary.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(16),
+                      hoverColor: Colors.white.withValues(alpha: 0.06),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
+                        duration: const Duration(milliseconds: 200),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 12,
                         ),
                         decoration: BoxDecoration(
-                          color: selected
-                              ? primary.withValues(alpha: isDark ? 0.18 : 0.11)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: selected
-                                ? primary.withValues(alpha: 0.28)
-                                : Colors.transparent,
-                          ),
+                          color: selected ? lime : Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: selected
+                              ? [
+                                  BoxShadow(
+                                    color: lime.withValues(alpha: 0.25),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ]
+                              : null,
                         ),
                         child: Row(
                           children: [
@@ -300,8 +300,8 @@ class LettuceGuardBottomNav extends StatelessWidget {
                               selected ? item.selectedIcon : item.icon,
                               size: 21,
                               color: selected
-                                  ? primary
-                                  : LettuceGuardColors.textSecondary(context),
+                                  ? sidebarBg
+                                  : Colors.white.withValues(alpha: 0.78),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -310,11 +310,11 @@ class LettuceGuardBottomNav extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
+                                      ? FontWeight.w900
+                                      : FontWeight.w600,
                                   color: selected
-                                      ? primary
-                                      : LettuceGuardColors.textPrimary(context),
+                                      ? sidebarBg
+                                      : Colors.white.withValues(alpha: 0.85),
                                 ),
                               ),
                             ),
@@ -333,7 +333,7 @@ class LettuceGuardBottomNav extends StatelessWidget {
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
@@ -346,7 +346,7 @@ class LettuceGuardBottomNav extends StatelessWidget {
               ),
             ),
             if (sidebarFooter != null) ...[
-              const Divider(height: 1),
+              Divider(height: 1, color: Colors.white.withValues(alpha: 0.10)),
               Padding(padding: const EdgeInsets.all(14), child: sidebarFooter!),
             ],
           ],

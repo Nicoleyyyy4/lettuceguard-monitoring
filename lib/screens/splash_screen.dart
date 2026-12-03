@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../utils/colors.dart';
-import 'login_screen.dart';
+import '../utils/routes.dart';
+import '../widgets/lettuceguard_logo.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -29,12 +30,9 @@ class _SplashScreenState extends State<SplashScreen>
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutBack));
     _controller.forward();
 
-    _navTimer = Timer(const Duration(seconds: 2), () {
+    _navTimer = Timer(const Duration(milliseconds: 900), () {
       if (mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const LoginScreen()),
-        );
+        Navigator.pushReplacementNamed(context, LettuceGuardRoutes.dashboard);
       }
     });
   }
@@ -94,28 +92,10 @@ class _SplashScreenState extends State<SplashScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.28),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.18),
-                              blurRadius: 30,
-                              offset: const Offset(0, 14),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.eco_rounded,
-                          size: 68,
-                          color: Colors.white,
-                        ),
+                      const LettuceGuardLogo(
+                        size: 120,
+                        borderRadius: 30,
+                        showShadow: true,
                       ),
                       const SizedBox(height: 24),
                       const Text(

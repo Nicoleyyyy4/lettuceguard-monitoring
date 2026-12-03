@@ -7,6 +7,7 @@ import '../models/sensor_model.dart';
 import '../models/alert_model.dart';
 import '../models/temperature_level.dart';
 import 'temperature_alert_service.dart';
+import 'deepseek_ai_service.dart';
 import '../utils/constants.dart';
 
 /// Cross-platform RTDB REST access. History reads never write sensor records.
@@ -332,6 +333,48 @@ class FirebaseService {
       return response.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  String _sanitizeAiKey(String key) =>
+      key.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+  /// Saves an AI interpretation report under `/devices/{deviceId}/ai_interpretations/{key}`.
+  Future<bool> saveAiInterpretation(
+    String periodKey,
+    AiInterpretationResult result,
+  ) async {
+    try {
+      final safeKey = _sanitizeAiKey(periodKey);
+      final response = await _client
+          .put(
+            await _uri('ai_interpretations/$safeKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(result.toJson()),
+          )
+          .timeout(const Duration(seconds: 10));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Loads previously saved AI interpretations from Firebase RTDB.
+  Future<Map<String, AiInterpretationResult>> fetchAiInterpretations() async {
+    try {
+      final raw = await _get('ai_interpretations');
+      if (raw is! Map) return {};
+      final results = <String, AiInterpretationResult>{};
+      for (final entry in raw.entries) {
+        if (entry.value is Map) {
+          results[entry.key.toString()] = AiInterpretationResult.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+        }
+      }
+      return results;
+    } catch (_) {
+      return {};
     }
   }
 

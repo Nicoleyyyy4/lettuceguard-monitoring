@@ -46,16 +46,16 @@ class _SensorCardState extends State<SensorCard> {
         ? widget.themeColor.withValues(alpha: 0.45)
         : defaultBorder;
     Color statusColor = LettuceGuardColors.statusOk;
-    String statusText = 'Optimal';
+    String statusText = 'Thriving';
 
     if (widget.isError) {
       cardBorderColor = LettuceGuardColors.statusError;
       statusColor = LettuceGuardColors.statusError;
-      statusText = 'SENSOR ERROR';
+      statusText = 'Check Sensor';
     } else if (widget.isWarning) {
       cardBorderColor = LettuceGuardColors.statusWarning;
       statusColor = LettuceGuardColors.statusWarning;
-      statusText = 'Out of Range';
+      statusText = 'Needs Love';
     }
 
     final iconAccent = widget.isError
@@ -66,37 +66,47 @@ class _SensorCardState extends State<SensorCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           color: surface,
-          borderRadius: BorderRadius.circular(20),
+          gradient: _hovered
+              ? LinearGradient(
+                  colors: [
+                    iconAccent.withValues(alpha: isDark ? 0.12 : 0.06),
+                    surface,
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: cardBorderColor,
-            width: widget.isError || widget.isWarning ? 1.8 : 1,
+            width: widget.isError || widget.isWarning ? 2.0 : 1.2,
           ),
           boxShadow: [
             BoxShadow(
               color: widget.isError
-                  ? LettuceGuardColors.statusError.withValues(alpha: 0.14)
+                  ? LettuceGuardColors.statusError.withValues(alpha: 0.16)
                   : widget.isWarning
-                  ? LettuceGuardColors.statusWarning.withValues(alpha: 0.14)
+                  ? LettuceGuardColors.statusWarning.withValues(alpha: 0.16)
                   : _hovered
-                  ? widget.themeColor.withValues(alpha: isDark ? 0.18 : 0.12)
+                  ? widget.themeColor.withValues(alpha: isDark ? 0.22 : 0.15)
                   : LettuceGuardColors.shadow(context),
-              blurRadius: _hovered ? 18 : 10,
-              offset: Offset(0, _hovered ? 6 : 3),
+              blurRadius: _hovered ? 22 : 12,
+              offset: Offset(0, _hovered ? 8 : 4),
             ),
           ],
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           child: InkWell(
             onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(24),
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,9 +196,9 @@ class _SensorCardState extends State<SensorCard> {
                             Text(
                               widget.isError ? 'ERR' : widget.value,
                               style: TextStyle(
-                                fontSize: widget.isError ? 23 : 25,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.6,
+                                fontSize: widget.isError ? 24 : 28,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -0.9,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
@@ -231,7 +241,7 @@ class _SensorCardState extends State<SensorCard> {
                           borderRadius: BorderRadius.circular(999),
                           child: LinearProgressIndicator(
                             value: widget.normalizedProgress!.clamp(0.0, 1.0),
-                            minHeight: 4,
+                            minHeight: 6,
                             backgroundColor: LettuceGuardColors.surfaceElevated(
                               context,
                             ),

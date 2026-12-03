@@ -1,0 +1,319 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+        "uid": {
+          ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val() === $uid"
+        },
+        "name": {
+          ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "email": {
+          ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val() === auth.token.email"
+        },
+        "createdAt": {
+          ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "fcmTokens": {
+          "$tokenKey": {
+            ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['platform', 'updatedAt']) && (newData.hasChild('fid') || newData.hasChild('token'))",
+            "fid": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 256"
+            },
+            "token": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 4096"
+            },
+            "platform": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 32"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now + 300000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    },
+    "deviceIdentities": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+    "deviceUsers": {
+      "$deviceId": {
+        "$uid": {
+          ".read": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && auth.uid === $uid"
+        }
+      }
+    },
+    "devices": {
+      "$deviceId": {
+        ".read": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true",
+        "current": {
+          ".read": true,
+          ".write": "auth != null && root.child('deviceIdentities').child(auth.uid).val() === $deviceId && newData.exists()",
+          ".validate": "newData.hasChildren(['airTemperature','airHumidity','waterTemperature','waterPumpActive','waterPumpReason','waterPumpOnThresholdC','waterPumpOffThresholdC','ph','tds','waterLevel','systemStatus','sensorErrors','timestamp'])",
+          "airTemperature": {
+            ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 80"
+          },
+          "airHumidity": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+          },
+          "waterTemperature": {
+            ".validate": "newData.isNumber() && newData.val() >= -55 && newData.val() <= 125"
+          },
+          "ph": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 14"
+          },
+          "tds": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3000"
+          },
+          "waterPumpActive": {
+            ".validate": "newData.isBoolean()"
+          },
+          "waterPumpReason": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "waterPumpOnThresholdC": {
+            ".validate": "newData.val() === 23"
+          },
+          "waterPumpOffThresholdC": {
+            ".validate": "newData.val() === 22"
+          },
+          "waterLevel": {
+            ".validate": "newData.hasChildren(['percentage','distanceCm','reservoirDepthCm'])",
+            "percentage": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+            },
+            "distanceCm": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 400"
+            },
+            "reservoirDepthCm": {
+              ".validate": "newData.val() === 30"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "systemStatus": {
+            ".validate": "newData.val() === 'OK' || newData.val() === 'WARNING' || newData.val() === 'ERROR'"
+          },
+          "sensorErrors": {
+            ".validate": "newData.hasChildren(['dht22Error','ds18b20Error','phError','ultrasonicError','tdsError','adcSaturation','phUncalibrated'])",
+            "dht22Error": {
+              ".validate": "newData.isBoolean()"
+            },
+            "ds18b20Error": {
+              ".validate": "newData.isBoolean()"
+            },
+            "phError": {
+              ".validate": "newData.isBoolean()"
+            },
+            "ultrasonicError": {
+              ".validate": "newData.isBoolean()"
+            },
+            "tdsError": {
+              ".validate": "newData.isBoolean()"
+            },
+            "adcSaturation": {
+              ".validate": "newData.isBoolean()"
+            },
+            "phUncalibrated": {
+              ".validate": "newData.isBoolean()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "timestamp": {
+            ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now + 5000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "history": {
+          ".read": true,
+          "$readingId": {
+            ".write": "auth != null && root.child('deviceIdentities').child(auth.uid).val() === $deviceId && !data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['airTemperature','airHumidity','waterTemperature','waterPumpActive','waterPumpReason','waterPumpOnThresholdC','waterPumpOffThresholdC','ph','tds','waterLevel','systemStatus','sensorErrors','timestamp'])",
+            "airTemperature": {
+              ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 80"
+            },
+            "airHumidity": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+            },
+            "waterTemperature": {
+              ".validate": "newData.isNumber() && newData.val() >= -55 && newData.val() <= 125"
+            },
+            "ph": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 14"
+            },
+            "tds": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3000"
+            },
+            "waterPumpActive": {
+              ".validate": "newData.isBoolean()"
+            },
+            "waterPumpReason": {
+              ".validate": "newData.isString() && newData.val().length <= 128"
+            },
+            "waterPumpOnThresholdC": {
+              ".validate": "newData.val() === 23"
+            },
+            "waterPumpOffThresholdC": {
+              ".validate": "newData.val() === 22"
+            },
+            "waterLevel": {
+              ".validate": "newData.hasChildren(['percentage','distanceCm','reservoirDepthCm'])",
+              "percentage": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+              },
+              "distanceCm": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 400"
+              },
+              "reservoirDepthCm": {
+                ".validate": "newData.val() === 30"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "systemStatus": {
+              ".validate": "newData.val() === 'OK' || newData.val() === 'WARNING' || newData.val() === 'ERROR'"
+            },
+            "sensorErrors": {
+              ".validate": "newData.hasChildren(['dht22Error','ds18b20Error','phError','ultrasonicError','tdsError','adcSaturation','phUncalibrated'])",
+              "dht22Error": {
+                ".validate": "newData.isBoolean()"
+              },
+              "ds18b20Error": {
+                ".validate": "newData.isBoolean()"
+              },
+              "phError": {
+                ".validate": "newData.isBoolean()"
+              },
+              "ultrasonicError": {
+                ".validate": "newData.isBoolean()"
+              },
+              "tdsError": {
+                ".validate": "newData.isBoolean()"
+              },
+              "adcSaturation": {
+                ".validate": "newData.isBoolean()"
+              },
+              "phUncalibrated": {
+                ".validate": "newData.isBoolean()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "timestamp": {
+              ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now + 5000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "alerts": {
+          "air_temperature": {
+            "ack_requests": {
+              "$eventId": {
+                "$uid": {
+                  "$requestId": {
+                    ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && auth.uid === $uid && !data.exists() && newData.exists()",
+                    ".validate": "newData.hasChildren(['at','priority'])",
+                    "at": {
+                      ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+                    },
+                    "priority": {
+                      ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4 && newData.val() % 1 === 0"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                }
+              }
+            },
+            "presentation_requests": {
+              "$eventId": {
+                "$uid": {
+                  "$requestId": {
+                    ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && auth.uid === $uid && !data.exists() && newData.exists()",
+                    ".validate": "newData.hasChildren(['at','priority'])",
+                    "at": {
+                      ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+                    },
+                    "priority": {
+                      ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4 && newData.val() % 1 === 0"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "events": {
+            "$eventId": {
+              "isAcknowledged": {
+                ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.val() === true && newData.parent().child('acknowledgedAt').isNumber() && newData.parent().child('acknowledgedAt').val() >= now - 300000 && newData.parent().child('acknowledgedAt').val() <= now + 300000 && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1 && (!data.parent().child('alertKey').exists() || (newData.parent().parent().parent().child('system_state').child('active').child(data.parent().child('alertKey').val()).child('isAcknowledged').val() === true && newData.parent().parent().parent().child('system_state').child('active').child(data.parent().child('alertKey').val()).child('acknowledgedAt').val() === newData.parent().child('acknowledgedAt').val() && newData.parent().parent().parent().child('system_state').child('active').child(data.parent().child('alertKey').val()).child('revision').val() === newData.parent().child('revision').val() && root.child('devices').child($deviceId).child('alerts').child('system_state').child('active').child(data.parent().child('alertKey').val()).child('id').val() === data.parent().child('id').val()))"
+              },
+              "acknowledgedAt": {
+                ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000 && newData.parent().child('isAcknowledged').val() === true && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1"
+              },
+              "revision": {
+                ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() === data.val() + 1 && ((newData.parent().child('isAcknowledged').val() === true && data.parent().child('isAcknowledged').val() !== true) || newData.parent().child('presentedPriority').val() > data.parent().child('presentedPriority').val())"
+              },
+              "presentedPriority": {
+                ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= data.parent().child('peakPriority').val() && (!data.exists() || newData.val() >= data.val()) && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1 && (!data.parent().child('alertKey').exists() || (newData.parent().parent().parent().child('system_state').child('active').child(data.parent().child('alertKey').val()).child('presentedPriority').val() === newData.val() && newData.parent().parent().parent().child('system_state').child('active').child(data.parent().child('alertKey').val()).child('revision').val() === newData.parent().child('revision').val() && root.child('devices').child($deviceId).child('alerts').child('system_state').child('active').child(data.parent().child('alertKey').val()).child('id').val() === data.parent().child('id').val()))"
+              }
+            }
+          },
+          "system_state": {
+            "active": {
+              "$alertKey": {
+                "isAcknowledged": {
+                  ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.val() === true && newData.parent().child('acknowledgedAt').isNumber() && newData.parent().child('acknowledgedAt').val() >= now - 300000 && newData.parent().child('acknowledgedAt').val() <= now + 300000 && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1 && newData.parent().parent().parent().parent().child('events').child(data.parent().child('id').val()).child('isAcknowledged').val() === true && newData.parent().parent().parent().parent().child('events').child(data.parent().child('id').val()).child('acknowledgedAt').val() === newData.parent().child('acknowledgedAt').val() && newData.parent().parent().parent().parent().child('events').child(data.parent().child('id').val()).child('revision').val() === newData.parent().child('revision').val() && root.child('devices').child($deviceId).child('alerts/events').child(data.parent().child('id').val()).child('alertKey').val() === $alertKey"
+                },
+                "acknowledgedAt": {
+                  ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000 && newData.parent().child('isAcknowledged').val() === true && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1"
+                },
+                "revision": {
+                  ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() === data.val() + 1 && ((newData.parent().child('isAcknowledged').val() === true && data.parent().child('isAcknowledged').val() !== true) || newData.parent().child('presentedPriority').val() > data.parent().child('presentedPriority').val())"
+                },
+                "presentedPriority": {
+                  ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true && data.parent().child('id').isString() && data.parent().child('isResolved').val() === false && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= data.parent().child('peakPriority').val() && (!data.exists() || newData.val() >= data.val()) && newData.parent().child('revision').val() === data.parent().child('revision').val() + 1 && newData.parent().parent().parent().parent().child('events').child(data.parent().child('id').val()).child('presentedPriority').val() === newData.val() && newData.parent().parent().parent().parent().child('events').child(data.parent().child('id').val()).child('revision').val() === newData.parent().child('revision').val() && root.child('devices').child($deviceId).child('alerts/events').child(data.parent().child('id').val()).child('alertKey').val() === $alertKey"
+                }
+              }
+            }
+          }
+        },
+        "ai_interpretations": {
+          ".read": true,
+          "$periodKey": {
+            ".write": "auth != null && !root.child('deviceIdentities').child(auth.uid).exists() && root.child('deviceUsers').child($deviceId).child(auth.uid).val() === true"
+          }
+        }
+      }
+    },
+    "sensors": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

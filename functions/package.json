@@ -1,0 +1,12 @@
+{
+  "name": "lettuceguard-functions",
+  "description": "Authenticated DeepSeek AI proxy for LettuceGuard",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  }
+}

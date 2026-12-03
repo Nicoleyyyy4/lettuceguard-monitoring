@@ -43,3 +43,12 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local secrets / dart-define files
+.env.local.json
+
+# CLI caches & Functions dependencies
+.wrangler/
+.firebase/
+functions/node_modules/
+firebase-debug*.log

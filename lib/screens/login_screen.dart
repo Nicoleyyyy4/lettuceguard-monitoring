@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import '../providers/sensor_provider.dart';
 import '../services/auth_service.dart';
 import '../utils/colors.dart';
+import '../widgets/lettuceguard_logo.dart';
 import '../utils/responsive.dart';
 import 'dashboard_screen.dart';
 import 'register_screen.dart';
@@ -211,20 +212,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   // Brand mark
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(11),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: const Icon(
-                          Icons.eco_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
+                      const LettuceGuardLogo(
+                        size: 52,
+                        borderRadius: 14,
+                        showShadow: true,
                       ),
                       const SizedBox(width: 12),
                       const Column(
@@ -339,20 +330,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.eco_rounded,
-                        size: 46,
-                        color: Colors.white,
-                      ),
+                    const LettuceGuardLogo(
+                      size: 84,
+                      borderRadius: 22,
+                      showShadow: true,
                     ),
                     const SizedBox(height: 12),
                     const Text(
