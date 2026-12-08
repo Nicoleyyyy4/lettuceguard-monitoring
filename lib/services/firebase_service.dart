@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../models/sensor_model.dart';
@@ -11,11 +12,18 @@ import 'deepseek_ai_service.dart';
 import '../utils/constants.dart';
 
 /// Cross-platform RTDB REST access. History reads never write sensor records.
+class AlertSyncException implements Exception {
+  const AlertSyncException(this.code, this.httpStatus);
+  final String code;
+  final int httpStatus;
+}
+
 class FirebaseService {
   final String firebaseDbUrl;
   final String deviceId;
   final http.Client _client;
   final Future<String?> Function()? _tokenProvider;
+  final String? Function()? _uidProvider;
   StreamController<SensorData>? _sensorStreamController;
   Timer? _pollingTimer;
   bool _disposed = false;
@@ -28,8 +36,10 @@ class FirebaseService {
     this.deviceId = LettuceGuardConstants.defaultDeviceId,
     http.Client? client,
     Future<String?> Function()? tokenProvider,
+    String? Function()? uidProvider,
   }) : _client = client ?? http.Client(),
-       _tokenProvider = tokenProvider;
+       _tokenProvider = tokenProvider,
+       _uidProvider = uidProvider;
 
   Future<Uri> _uri(String node, [Map<String, String> query = const {}]) async {
     final base = Uri.parse(firebaseDbUrl.replaceFirst(RegExp(r'/+$'), ''));
@@ -53,8 +63,9 @@ class FirebaseService {
         .get(await _uri(node, query))
         .timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) {
-      throw StateError(
-        'Firebase request failed (HTTP ${response.statusCode}).',
+      throw AlertSyncException(
+        'read_denied_or_unavailable',
+        response.statusCode,
       );
     }
     return jsonDecode(response.body);
@@ -178,7 +189,6 @@ class FirebaseService {
 
   // Temperature state is small; audit events are stored separately and retained.
   static const temperatureRoot = 'alerts/air_temperature';
-  final Map<String, int> _mirroredEventVersions = {};
 
   Future<Map<String, dynamic>> loadTemperatureState() async {
     final raw = await _get('$temperatureRoot/state');
@@ -218,107 +228,130 @@ class FirebaseService {
     return uri;
   }
 
-  /// Conditional writes prevent two foreground clients from opening two events
-  /// for the same condition or counting one snapshot more than once.
+  /// Canonical detector state/events belong to the backend. User credentials
+  /// can only create scoped requests; an ETag never grants write permission.
   Future<Map<String, dynamic>> applyTemperatureOperation(
     TemperatureOperation operation, {
     TemperatureAlertConfig config = const TemperatureAlertConfig(),
   }) async {
-    final uri = await _authorizedAlertUri('$temperatureRoot/state');
-    for (var attempt = 0; attempt < 5; attempt++) {
-      final response = await _client
-          .get(uri, headers: {'X-Firebase-ETag': 'true'})
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200 || response.headers['etag'] == null) {
-        throw StateError(
-          'Unable to read temperature state with ETag (HTTP ${response.statusCode}).',
-        );
-      }
-      final raw = jsonDecode(response.body);
-      if (raw != null && raw is! Map) {
-        throw const FormatException('Invalid temperature alert state.');
-      }
-      final engine = TemperatureAlertService.fromJson(
-        raw == null ? {} : Map<String, dynamic>.from(raw),
-        config: config,
-        deviceId: deviceId,
-      );
-      // Repair a partial archive write before replacing the previous event.
-      if (engine.latestEvent != null) {
-        await _mirrorTemperatureEvent(engine.latestEvent!);
-      }
-      final before = engine.version;
-      engine.apply(operation);
-      if (engine.version == before) return engine.toJson();
-      final saved = await _client
-          .put(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'if-match': response.headers['etag']!,
-            },
-            body: jsonEncode(engine.toJson()),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (saved.statusCode == 412) continue;
-      if (saved.statusCode != 200) {
-        throw StateError(
-          'Temperature state save failed (HTTP ${saved.statusCode}).',
-        );
-      }
-      if (engine.latestEvent != null) {
-        await _mirrorTemperatureEvent(engine.latestEvent!);
-      }
-      return engine.toJson();
+    if (operation.kind == 'reading' || operation.kind == 'unavailable') {
+      throw StateError('Canonical temperature detection is backend-owned.');
     }
-    throw StateError(
-      'Temperature alert synchronization conflicted; retry pending.',
+    final uid = _uidProvider != null
+        ? _uidProvider()
+        : Firebase.apps.isEmpty
+        ? null
+        : FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      throw StateError('Sign in is required to submit alert requests.');
+    }
+    final kind = switch (operation.kind) {
+      'acknowledge' => 'ack_requests',
+      'presented' => 'presentation_requests',
+      _ => throw ArgumentError('Unsupported alert operation'),
+    };
+    final id = operation.eventId;
+    if (id == null || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+      throw ArgumentError('Invalid alert event ID');
+    }
+    final requestId =
+        '${operation.at.microsecondsSinceEpoch}_${operation.priority}';
+    final uri = await _authorizedAlertUri(
+      '$temperatureRoot/$kind/$id/$uid/$requestId',
     );
+    // Refresh request time on an offline retry; rules bound it to server time.
+    final response = await _client
+        .put(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'at': DateTime.now().millisecondsSinceEpoch,
+            'priority': operation.priority ?? 1,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      // A lost response may mean the immutable request already exists.
+      final existing = await _get('$temperatureRoot/$kind/$id/$uid/$requestId');
+      if (existing is! Map ||
+          existing['priority'] != (operation.priority ?? 1)) {
+        throw AlertSyncException(
+          'request_denied_or_unavailable',
+          response.statusCode,
+        );
+      }
+    }
+    return loadTemperatureState();
   }
 
-  Future<void> _mirrorTemperatureEvent(AlertModel event) async {
-    if (event.isDemo) {
-      throw StateError('Demo alerts cannot be written to Firebase.');
+  Future<List<AlertModel>> fetchSystemAlerts() async {
+    final raw = await _get('alerts/events', {
+      'orderBy': '"\$key"',
+      'limitToLast': '100',
+    });
+    if (raw == null) return [];
+    if (raw is! Map) {
+      throw const FormatException('Invalid system alert history.');
     }
-    if ((_mirroredEventVersions[event.id] ?? -1) >= event.revision) return;
-    final uri = await _authorizedAlertUri(
-      '$temperatureRoot/events/${event.id}',
+    return raw.entries
+        .where((e) => e.value is Map)
+        .map(
+          (e) => AlertModel.fromJson(
+            Map<String, dynamic>.from(e.value),
+            e.key.toString(),
+          ),
+        )
+        .toList();
+  }
+
+  /// Existing rules require the event and active projection to acknowledge
+  /// together. Patch only the three allowed leaves; never rewrite an event.
+  Future<void> acknowledgeSystemAlert(AlertModel event) async {
+    final key = event.alertType;
+    if (key == null || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(key)) return;
+    final raw = await _get('alerts/events/${event.id}');
+    if (raw is! Map) {
+      throw const AlertSyncException('awaiting_backend_event', 404);
+    }
+    if (raw['isResolved'] == true || raw['isAcknowledged'] == true) return;
+    final revision = (raw['revision'] as num?)?.toInt();
+    if (revision == null) {
+      throw const FormatException('System alert revision unavailable.');
+    }
+    final uri = await _authorizedAlertUri('alerts');
+    final at = DateTime.now().millisecondsSinceEpoch;
+    final patch = <String, dynamic>{};
+    for (final path in ['events/${event.id}', 'system_state/active/$key']) {
+      patch['$path/isAcknowledged'] = true;
+      patch['$path/acknowledgedAt'] = at;
+      // Presentation can increment the local revision independently. Rules
+      // compare against the canonical revision, so read it before patching.
+      patch['$path/revision'] = revision + 1;
+    }
+    final response = await _client
+        .patch(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(patch),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'System acknowledgment failed (HTTP ${response.statusCode}).',
+      );
+    }
+  }
+
+  /// No exception text, URLs, query strings, bodies, tokens, or credentials.
+  void logAlertSyncFailure(Object error) {
+    final base = Uri.tryParse(firebaseDbUrl);
+    debugPrint(
+      'LettuceGuard alert sync: category=${error.runtimeType}; '
+      'databaseHost=${base?.host}; device=$deviceId; '
+      'signedIn=${_uidProvider != null ? _uidProvider() != null : Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null}; '
+      'canonicalWriter=backend; clientWrites=requests_only; '
+      'httpStatus=${error is AlertSyncException ? error.httpStatus : 'unavailable'}',
     );
-    for (var attempt = 0; attempt < 5; attempt++) {
-      final response = await _client
-          .get(uri, headers: {'X-Firebase-ETag': 'true'})
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200 || response.headers['etag'] == null) {
-        throw StateError('Unable to read temperature event.');
-      }
-      final raw = jsonDecode(response.body);
-      if (raw != null && raw is! Map) {
-        throw const FormatException('Invalid temperature event.');
-      }
-      if (raw is Map && (raw['revision'] as num? ?? 0) >= event.revision) {
-        _mirroredEventVersions[event.id] = (raw['revision'] as num).toInt();
-        return;
-      }
-      final saved = await _client
-          .put(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'if-match': response.headers['etag']!,
-            },
-            body: jsonEncode(event.toJson()),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (saved.statusCode == 412) continue;
-      if (saved.statusCode != 200) {
-        throw StateError(
-          'Temperature audit save failed (HTTP ${saved.statusCode}).',
-        );
-      }
-      _mirroredEventVersions[event.id] = event.revision;
-      return;
-    }
-    throw StateError('Temperature audit synchronization conflicted.');
   }
 
   Future<bool> pushAlert(AlertModel alert) async {

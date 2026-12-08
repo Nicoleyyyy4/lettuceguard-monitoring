@@ -27,7 +27,7 @@ if (process.platform === "win32" && result.status === 0) {
   // successful invocation, matching JAR/loopback port/creation window. Windows
   // may insert cmd.exe between the CLI and Java, so parent PID is insufficient.
   const endedAt = new Date().toISOString();
-  const cleanupScript = `$from = [datetime]::Parse('${startedAt}').ToUniversalTime(); $to = [datetime]::Parse('${endedAt}').ToUniversalTime(); Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -like '*firebase-database-emulator-*.jar*--host 127.0.0.1 --port 9000*' -and $_.CreationDate.ToUniversalTime() -ge $from -and $_.CreationDate.ToUniversalTime() -le $to } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction Stop }`;
+  const cleanupScript = `$from = [datetime]::Parse('${startedAt}').ToUniversalTime(); $to = [datetime]::Parse('${endedAt}').ToUniversalTime(); Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -like '*firebase-database-emulator-*.jar*--host 127.0.0.1 --port 9035*' -and $_.CreationDate.ToUniversalTime() -ge $from -and $_.CreationDate.ToUniversalTime() -le $to } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction Stop }`;
   const cleanup = spawnSync("powershell.exe", ["-NoProfile", "-Command", cleanupScript], { env, windowsHide: true, stdio: "inherit" });
   if (cleanup.error || cleanup.status !== 0) console.error("Emulator child cleanup needs local review; no unrelated process was targeted.");
 }

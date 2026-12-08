@@ -1,190 +1,157 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lettuceguard/models/sensor_model.dart';
-import 'package:lettuceguard/services/temperature_alert_service.dart';
 import 'package:lettuceguard/providers/sensor_provider.dart';
+import 'package:lettuceguard/services/temperature_alert_service.dart';
 import 'temperature_firebase_fixture.dart';
-import 'history_test_helpers.dart';
 
 void main() {
-  final start = DateTime.utc(2026, 11, 23, 1);
-  TemperatureOperation reading(int i, double t) {
-    final time = start.add(Duration(seconds: i * 3));
-    return TemperatureOperation.reading(
-      SensorData.fromJson({...readingJson(time: time), 'airTemperature': t}),
-      time,
-    );
-  }
+  final now = DateTime.utc(2026, 11, 23, 1);
+  TemperatureOperation action() =>
+      TemperatureOperation.action('acknowledge', 'air_temperature_123', 4, now);
 
   test(
-    'conditional writes archive one event with escalating severity, ack and recovery',
+    'client never writes backend-owned detector state or event records',
     () async {
       final fixture = TemperatureFirebaseFixture();
-      final service = fixture.service();
-      addTearDown(service.dispose);
-      for (var i = 1; i <= 3; i++) {
-        await service.applyTemperatureOperation(reading(i, 28));
-      }
-      expect(fixture.events, hasLength(1));
-      final id = (fixture.events.single as Map)['id'];
-      for (var i = 4; i <= 6; i++) {
-        await service.applyTemperatureOperation(reading(i, 32));
-      }
-      await service.applyTemperatureOperation(reading(7, 36));
-      var state = await service.loadTemperatureState();
-      expect((state['latestEvent'] as Map)['id'], id);
-      expect((state['latestEvent'] as Map)['severity'], 'emergency');
-      await service.applyTemperatureOperation(
-        TemperatureOperation.action(
-          'acknowledge',
-          id,
-          4,
-          start.add(const Duration(seconds: 22)),
-        ),
-      );
-      state = await service.loadTemperatureState();
-      expect((state['latestEvent'] as Map)['isResolved'], isFalse);
-      for (var i = 8; i <= 10; i++) {
-        await service.applyTemperatureOperation(reading(i, 24));
-      }
-      expect(fixture.events, hasLength(1));
-      expect((fixture.events.single as Map)['isResolved'], isTrue);
-      expect(
-        (fixture.events.single as Map)['resolvedAt'],
-        start.add(const Duration(seconds: 30)).millisecondsSinceEpoch,
-      );
-      expect(
-        fixture.requests
-            .where((r) => r.method == 'PUT')
-            .every(
-              (r) =>
-                  r.headers['if-match'] != null &&
-                  r.url.queryParameters['auth'] == 'test-token',
-            ),
-        isTrue,
-      );
-      expect(
-        fixture.requests.every(
-          (r) => r.url.path.contains('/alerts/air_temperature/'),
-        ),
-        isTrue,
-      );
-    },
-  );
-  test(
-    'two clients cannot count one snapshot twice or create two events',
-    () async {
-      final fixture = TemperatureFirebaseFixture();
-      final a = fixture.service(), b = fixture.service();
-      addTearDown(a.dispose);
-      addTearDown(b.dispose);
-      await Future.wait([
-        a.applyTemperatureOperation(reading(1, 32)),
-        b.applyTemperatureOperation(reading(1, 32)),
-      ]);
-      expect((await a.loadTemperatureState())['criticalCount'], 1);
-      for (var i = 2; i <= 3; i++) {
-        await Future.wait([
-          a.applyTemperatureOperation(reading(i, 32)),
-          b.applyTemperatureOperation(reading(i, 32)),
-        ]);
-      }
-      expect(fixture.events, hasLength(1));
-    },
-  );
-  test(
-    'restart restores an acknowledged active event without duplicate records',
-    () async {
-      final fixture = TemperatureFirebaseFixture();
-      final service = fixture.service();
-      await service.applyTemperatureOperation(reading(1, 36));
-      var state = await service.loadTemperatureState();
-      final id = (state['latestEvent'] as Map)['id'];
-      await service.applyTemperatureOperation(
-        TemperatureOperation.action('acknowledge', id, 4, start),
-      );
-      service.dispose();
-      final restarted = fixture.service();
-      addTearDown(restarted.dispose);
-      state = await restarted.applyTemperatureOperation(reading(2, 36));
-      expect((state['latestEvent'] as Map)['id'], id);
-      expect((state['latestEvent'] as Map)['isAcknowledged'], isTrue);
-      expect(fixture.events, hasLength(1));
-    },
-  );
-  test(
-    'archive failure is repaired on retry, preserving the event audit',
-    () async {
-      final fixture = TemperatureFirebaseFixture()..failArchiveOnce = true;
       final service = fixture.service();
       addTearDown(service.dispose);
       await expectLater(
-        service.applyTemperatureOperation(reading(1, 36)),
+        service.applyTemperatureOperation(
+          TemperatureOperation.reading(
+            SensorData.fromJson({
+              'timestamp': now.millisecondsSinceEpoch,
+              'airTemperature': 36,
+            }),
+            now,
+          ),
+        ),
         throwsStateError,
       );
-      expect((await service.loadTemperatureState())['latestEvent'], isNotNull);
-      await service.applyTemperatureOperation(reading(1, 36));
-      expect(fixture.events, hasLength(1));
-      fixture.conflictOnce = true;
-      await service.applyTemperatureOperation(reading(2, 36));
-      expect(fixture.events, hasLength(1));
+      expect(fixture.requests, isEmpty);
     },
   );
+
   test(
-    'signed-out and denied writes fail without weakening authorization',
+    'assigned client submits an immutable request using authenticated REST',
+    () async {
+      final fixture = TemperatureFirebaseFixture();
+      final service = fixture.service();
+      addTearDown(service.dispose);
+      await service.applyTemperatureOperation(action());
+      final write = fixture.requests.singleWhere((r) => r.method == 'PUT');
+      expect(
+        write.url.path,
+        contains('/ack_requests/air_temperature_123/fixture-user/'),
+      );
+      expect(write.url.queryParameters['auth'], 'test-token');
+      expect(fixture.events, isEmpty);
+      expect(fixture.nodes['${fixture.root}/state'], isNull);
+    },
+  );
+
+  test(
+    'offline retry of a committed immutable request is idempotent',
+    () async {
+      final fixture = TemperatureFirebaseFixture();
+      final service = fixture.service();
+      addTearDown(service.dispose);
+      await service.applyTemperatureOperation(action());
+      await service.applyTemperatureOperation(action());
+      expect(
+        fixture.nodes.keys.where((key) => key.contains('/ack_requests/')),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'sign-out and denied permissions cannot create alert records or requests',
     () async {
       final fixture = TemperatureFirebaseFixture();
       final signedOut = fixture.service(token: null);
       addTearDown(signedOut.dispose);
       await expectLater(
-        signedOut.applyTemperatureOperation(reading(1, 36)),
+        signedOut.applyTemperatureOperation(action()),
         throwsStateError,
       );
-      expect(fixture.requests.where((r) => r.method == 'PUT'), isEmpty);
+      expect(fixture.requests, isEmpty);
       fixture.denyWrites = true;
-      final denied = fixture.service();
-      addTearDown(denied.dispose);
-      await expectLater(
-        denied.applyTemperatureOperation(reading(1, 36)),
-        throwsStateError,
-      );
-      expect(fixture.events, isEmpty);
-    },
-  );
-  test(
-    'a second incident gets a new ID without erasing the recovered event',
-    () async {
-      final fixture = TemperatureFirebaseFixture();
       final service = fixture.service();
       addTearDown(service.dispose);
-      await service.applyTemperatureOperation(reading(1, 36));
-      for (var i = 2; i <= 4; i++) {
-        await service.applyTemperatureOperation(reading(i, 24));
-      }
-      await service.applyTemperatureOperation(reading(5, 36));
-      expect(fixture.events, hasLength(2));
-      expect(
-        fixture.events.where((e) => (e as Map)['isResolved'] == true),
-        hasLength(1),
+      await expectLater(
+        service.applyTemperatureOperation(action()),
+        throwsA(anything),
       );
+      expect(fixture.nodes, isEmpty);
     },
   );
-  test('provider restores an existing active event on startup', () async {
+
+  test('provider restores canonical history without writing it', () async {
     final fixture = TemperatureFirebaseFixture();
-    final first = fixture.service();
-    await first.applyTemperatureOperation(reading(1, 36));
-    final existingId = (fixture.events.single as Map)['id'];
-    first.dispose();
+    final detector = TemperatureAlertService();
+    detector.apply(
+      TemperatureOperation.reading(
+        SensorData.fromJson({
+          'timestamp': now.millisecondsSinceEpoch,
+          'airTemperature': 36,
+        }),
+        now,
+      ),
+    );
+    final event = detector.latestEvent!;
+    fixture.nodes['${fixture.root}/state'] = detector.toJson();
+    fixture.nodes['${fixture.root}/events/${event.id}'] = event.toJson();
+    final stream = StreamController<SensorData>();
     final provider = SensorProvider(
       firebaseService: fixture.service(),
-      initialEsp32Url: '',
-      clock: () => start.add(const Duration(seconds: 6)),
+      sensorStreamOverride: stream.stream,
+      clock: () => now,
     );
     addTearDown(provider.dispose);
+    addTearDown(stream.close);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     await provider.syncTemperatureAlerts();
-    expect(provider.activeTemperatureAlert!.id, existingId);
+    expect(provider.activeTemperatureAlert!.id, event.id);
     expect(provider.temperatureSyncError, isNull);
-    expect(provider.temperatureDataProblem, isNotNull);
-    expect(fixture.events, hasLength(1));
+    expect(fixture.requests.where((r) => r.method != 'GET'), isEmpty);
   });
+
+  test(
+    'submitted acknowledgment stays local and pending until backend confirms',
+    () async {
+      final fixture = TemperatureFirebaseFixture();
+      final detector = TemperatureAlertService();
+      final reading = SensorData.fromJson({
+        'timestamp': now.millisecondsSinceEpoch,
+        'airTemperature': 36,
+      });
+      detector.apply(TemperatureOperation.reading(reading, now));
+      final event = detector.latestEvent!;
+      fixture.nodes['${fixture.root}/state'] = detector.toJson();
+      fixture.nodes['${fixture.root}/events/${event.id}'] = event.toJson();
+      final stream = StreamController<SensorData>.broadcast(sync: true);
+      final provider = SensorProvider(
+        firebaseService: fixture.service(),
+        sensorStreamOverride: stream.stream,
+        clock: () => now,
+      );
+      addTearDown(provider.dispose);
+      addTearDown(stream.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      stream.add(reading);
+      provider.acknowledgeTemperatureAlert(event.id);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await provider.syncTemperatureAlerts();
+      expect(provider.activeTemperatureAlert!.isAcknowledged, isTrue);
+      expect(provider.hasPendingTemperatureSync, isTrue);
+      detector.apply(
+        TemperatureOperation.action('acknowledge', event.id, 4, now),
+      );
+      fixture.nodes['${fixture.root}/state'] = detector.toJson();
+      await provider.syncTemperatureAlerts();
+      expect(provider.hasPendingTemperatureSync, isFalse);
+      expect(provider.temperatureSyncError, isNull);
+    },
+  );
 }

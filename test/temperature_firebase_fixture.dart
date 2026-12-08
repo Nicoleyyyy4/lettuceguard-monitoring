@@ -16,6 +16,7 @@ class TemperatureFirebaseFixture {
   FirebaseService service({String? token = 'test-token'}) => FirebaseService(
     firebaseDbUrl: 'https://example.invalid',
     tokenProvider: () async => token,
+    uidProvider: () => token == null ? null : 'fixture-user',
     client: MockClient((request) async {
       requests.add(request);
       if (offline) throw http.ClientException('Offline fixture');
@@ -39,6 +40,17 @@ class TemperatureFirebaseFixture {
       if (failArchiveOnce && path.contains('/events/')) {
         failArchiveOnce = false;
         return http.Response('Unavailable', 503);
+      }
+      if (path.contains('_requests/')) {
+        if (nodes.containsKey(path)) {
+          return http.Response('Permission denied', 403);
+        }
+        nodes[path] = jsonDecode(request.body);
+        return http.Response(request.body, 200);
+      }
+      // Canonical writes are denied exactly as production security rules require.
+      if (request.method == 'PUT') {
+        return http.Response('Permission denied', 403);
       }
       if (request.headers['if-match'] != headers['etag'] || conflictOnce) {
         conflictOnce = false;

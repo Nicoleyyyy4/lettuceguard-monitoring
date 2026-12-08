@@ -470,6 +470,16 @@ class AlertsScreen extends StatelessWidget {
                             child: const Text('Acknowledge'),
                           ),
                       ],
+                      if (!alert.isTemperatureAlert &&
+                          alert.alertType != null &&
+                          !alert.isResolved &&
+                          !alert.isAcknowledged)
+                        TextButton(
+                          onPressed: () => SensorProviderScope.of(
+                            context,
+                          ).acknowledgeTemperatureAlert(alert.id),
+                          child: const Text('Acknowledge'),
+                        ),
                       const SizedBox(height: 8),
                       Text(
                         'Logged at $timeFormatted',

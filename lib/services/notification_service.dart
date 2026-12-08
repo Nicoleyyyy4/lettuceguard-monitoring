@@ -9,8 +9,16 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'firebase_startup_service.dart';
 
-const warningAlertsChannelId = 'lettuceguard_warning_alerts_v1';
-const criticalAlertsChannelId = 'lettuceguard_critical_alerts_v1';
+const warningAlertsChannelId = 'lettuceguard_warning_alerts_v2';
+const criticalAlertsChannelId = 'lettuceguard_critical_alerts_v2';
+const emergencyAlertsChannelId = 'lettuceguard_emergency_alerts_v2';
+const foregroundAlertsChannelId = 'lettuceguard_foreground_alerts_v1';
+
+// Foreground sound belongs exclusively to confirmed local sensor events.
+bool shouldPlayNotificationSound({
+  required bool foreground,
+  required bool permissionGranted,
+}) => permissionGranted && !foreground;
 
 bool notificationPermissionAllowsDelivery(AuthorizationStatus status) =>
     status == AuthorizationStatus.authorized ||
@@ -94,6 +102,7 @@ class NotificationService {
             description: 'Confirmed LettuceGuard warning alerts',
             importance: Importance.high,
             playSound: true,
+            sound: RawResourceAndroidNotificationSound('lg_warning'),
             enableVibration: true,
           ),
         );
@@ -104,7 +113,28 @@ class NotificationService {
             description: 'Confirmed critical LettuceGuard alerts',
             importance: Importance.max,
             playSound: true,
+            sound: RawResourceAndroidNotificationSound('lg_critical'),
             enableVibration: true,
+          ),
+        );
+        await androidPlugin?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            emergencyAlertsChannelId,
+            'Emergency hydroponics alerts',
+            description: 'Confirmed urgent LettuceGuard alerts',
+            importance: Importance.max,
+            playSound: true,
+            sound: RawResourceAndroidNotificationSound('lg_emergency'),
+            enableVibration: true,
+          ),
+        );
+        await androidPlugin?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            foregroundAlertsChannelId,
+            'Foreground alert updates',
+            importance: Importance.low,
+            playSound: false,
+            enableVibration: false,
           ),
         );
         await androidPlugin?.requestNotificationsPermission();
@@ -126,7 +156,7 @@ class NotificationService {
       await _messaging.setForegroundNotificationPresentationOptions(
         alert: true,
         badge: true,
-        sound: true,
+        sound: false,
       );
       FirebaseMessaging.onBackgroundMessage(
         lettuceGuardFirebaseBackgroundHandler,
@@ -180,7 +210,9 @@ class NotificationService {
       _permissionGranted = false;
       _initializationFailure = 'initialization_failed';
       if (kDebugMode) {
-        debugPrint('LettuceGuard notifications unavailable: $error');
+        debugPrint(
+          'LettuceGuard notifications unavailable: ${error.runtimeType}',
+        );
         debugPrintStack(stackTrace: stackTrace);
       }
       return false;
@@ -210,7 +242,9 @@ class NotificationService {
       }
     } catch (error) {
       if (kDebugMode) {
-        debugPrint('FCM installation registration failed: $error');
+        debugPrint(
+          'FCM installation registration failed: ${error.runtimeType}',
+        );
       }
     } finally {
       _registeringUid = null;
@@ -237,7 +271,9 @@ class NotificationService {
       }
     } catch (error) {
       if (kDebugMode) {
-        debugPrint('FCM installation registration save failed: $error');
+        debugPrint(
+          'FCM installation registration save failed: ${error.runtimeType}',
+        );
       }
     }
   }
@@ -258,7 +294,9 @@ class NotificationService {
         await _fidReference(uid, fid).remove();
       }
     } catch (error) {
-      if (kDebugMode) debugPrint('FCM installation cleanup failed: $error');
+      if (kDebugMode) {
+        debugPrint('FCM installation cleanup failed: ${error.runtimeType}');
+      }
     } finally {
       if (_registeredUid == uid) _registeredUid = null;
       if (_fidUid == uid) {
@@ -270,6 +308,7 @@ class NotificationService {
 
   Future<void> _showForeground(RemoteMessage message) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!_permissionGranted) return;
     final notification = message.notification;
     final title = notification?.title ?? message.data['title']?.toString();
     final body = notification?.body ?? message.data['body']?.toString();
@@ -283,13 +322,16 @@ class NotificationService {
       body: body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          critical ? criticalAlertsChannelId : warningAlertsChannelId,
-          critical ? 'Critical hydroponics alerts' : 'Hydroponics warnings',
+          foregroundAlertsChannelId,
+          'Foreground alert updates',
           channelDescription: 'LettuceGuard sensor alerts',
           importance: critical ? Importance.max : Importance.high,
           priority: critical ? Priority.max : Priority.high,
-          playSound: true,
-          enableVibration: true,
+          playSound: shouldPlayNotificationSound(
+            foreground: true,
+            permissionGranted: _permissionGranted,
+          ),
+          enableVibration: false,
           icon: '@mipmap/ic_launcher',
         ),
       ),

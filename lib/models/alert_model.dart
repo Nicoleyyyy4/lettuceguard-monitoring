@@ -96,7 +96,7 @@ class AlertModel {
     'severity': severity.name,
     'timestamp': timestamp.millisecondsSinceEpoch,
     'isResolved': isResolved,
-    if (isTemperatureAlert) ...{
+    if (alertType != null) ...{
       'deviceId': deviceId,
       'alertType': alertType,
       'temperatureLevel': temperatureLevel?.name,

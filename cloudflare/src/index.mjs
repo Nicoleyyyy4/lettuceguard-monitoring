@@ -20,6 +20,8 @@ const MAX_USERS_PER_DELIVERY_BATCH = 5;
 const MAX_CAS_ATTEMPTS = 5;
 const MAX_SUBREQUESTS_PER_CYCLE = 45;
 const CYCLE_NETWORK_BUDGET_MS = 8_000;
+const ALERT_DELIVERY_MAX_AGE_MS = 30_000;
+const TERMINAL_RECEIPTS = ['sent', 'no_recipients', 'failed', 'partial_failure', 'expired', 'cancelled'];
 
 export default {
   async fetch() {
@@ -302,7 +304,7 @@ export class MonitoringDurableObject {
     const receiptPath = `devices/${config.deviceId}/alerts/notificationReceipts/${notificationId}`;
     const claim = await this.transformDatabaseNode(config, token, receiptPath, (receipt) => {
       const now = Date.now();
-      if (["sent", "no_recipients", "failed", "partial_failure"].includes(receipt?.status)) {
+      if (TERMINAL_RECEIPTS.includes(receipt?.status)) {
         return { value: receipt, changed: false };
       }
       if (receipt?.status === "sending" && now - Number(receipt.startedAt) < RECEIPT_RETRY_MS) {
@@ -313,7 +315,7 @@ export class MonitoringDurableObject {
         changed: true,
       };
     });
-    if (!claim.changed) return ["sent", "no_recipients", "failed", "partial_failure"].includes(claim.value?.status);
+    if (!claim.changed) return TERMINAL_RECEIPTS.includes(claim.value?.status);
 
     const assignments = (await this.readDatabase(config, token, `deviceUsers/${config.deviceId}`)).value ?? {};
     const userIds = Object.keys(assignments).filter((uid) => assignments[uid] === true);
@@ -327,10 +329,12 @@ export class MonitoringDurableObject {
       receiptPath,
       alertId: alert.id,
       revision: alert.revision,
+      expiresAt: (Number.isFinite(alert.readingTimestamp) ? alert.readingTimestamp : Date.now()) + ALERT_DELIVERY_MAX_AGE_MS,
       alert: {
         id: String(alert.id),
         deviceId: String(alert.deviceId),
         severity: String(alert.severity),
+        alertType: alert.alertType ?? null,
         title: String(alert.title),
         body: String(alert.message),
       },
@@ -351,6 +355,24 @@ export class MonitoringDurableObject {
   }
 
   async sendPendingTargets(config, token, pending) {
+    // Old, unbounded retries must never make a phone alarm about stale telemetry.
+    // Migration-era pending entries without an expiry are conservatively expired.
+    let terminal = Number(pending.expiresAt ?? 0) <= Date.now() ? 'expired' : null;
+    if (!terminal && pending.alert.alertType) {
+      const eventPath = pending.alert.alertType === 'air_temperature'
+        ? `alerts/air_temperature/events/${pending.alertId}` : `alerts/events/${pending.alertId}`;
+      const canonical = (await this.readDatabase(config, token, `devices/${config.deviceId}/${eventPath}`)).value;
+      if (!canonical || canonical.isResolved === true || canonical.isAcknowledged === true ||
+          canonical.severity !== pending.alert.severity) terminal = 'cancelled';
+    }
+    if (terminal) {
+      await this.writeReceipt(config, token, pending.receiptPath, {
+        status: terminal, alertId: pending.alertId, revision: pending.revision,
+        successCount: pending.successCount, failureCount: pending.failureCount, updatedAt: Date.now(),
+      });
+      await this.ctx.storage.delete(PENDING_DELIVERY_KEY);
+      return;
+    }
     if (Number(pending.retryAt ?? 0) > Date.now()) return;
     if (pending.offset >= pending.recipients.length && pending.userOffset < pending.userIds.length) {
       const users = pending.userIds.slice(
@@ -395,9 +417,10 @@ export class MonitoringDurableObject {
     }
     const stop = Math.min(pending.offset + MAX_FCM_SENDS_PER_ALARM, pending.recipients.length);
     const critical = ["critical", "emergency"].includes(pending.alert.severity);
-    const channelId = critical
-      ? "lettuceguard_critical_alerts_v1"
-      : "lettuceguard_warning_alerts_v1";
+    const emergency = pending.alert.severity === "emergency";
+    const channelId = emergency ? "lettuceguard_emergency_alerts_v2" : critical
+      ? "lettuceguard_critical_alerts_v2"
+      : "lettuceguard_warning_alerts_v2";
     for (let index = pending.offset; index < stop; index++) {
       const recipient = pending.recipients[index];
       // A delivery can span alarms. Assignment revocation, logout and token
@@ -425,10 +448,11 @@ export class MonitoringDurableObject {
           notification: { title: pending.alert.title, body: pending.alert.body },
           android: {
             priority: "HIGH",
+            ttl: `${Math.max(1, Math.floor((pending.expiresAt - Date.now()) / 1000))}s`,
             notification: {
               channel_id: channelId,
               tag: `${pending.alertId}_${pending.revision}`,
-              sound: "default",
+              sound: emergency ? "lg_emergency" : critical ? "lg_critical" : "lg_warning",
               default_vibrate_timings: true,
               notification_priority: "PRIORITY_HIGH",
             },

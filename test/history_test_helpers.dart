@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:lettuceguard/models/sensor_model.dart';
 import 'package:lettuceguard/providers/sensor_provider.dart';
 import 'package:lettuceguard/services/firebase_service.dart';
+import 'package:lettuceguard/services/deepseek_ai_service.dart';
 
 Map<String, dynamic> readingJson({double tds = 723, DateTime? time}) => {
   'ph': 6.06,
@@ -67,6 +68,10 @@ String pushKey(DateTime time) {
 }
 
 class PendingHistoryService extends FirebaseService {
+  @override
+  Future<Map<String, AiInterpretationResult>> fetchAiInterpretations() async =>
+      {};
+
   final pending = <Completer<List<SensorData>>>[];
   @override
   Future<List<SensorData>> fetchHistoryLogs({int limit = 100}) {

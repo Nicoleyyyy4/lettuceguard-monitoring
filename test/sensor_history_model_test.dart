@@ -6,6 +6,28 @@ import 'package:lettuceguard/utils/constants.dart';
 import 'history_test_helpers.dart';
 
 void main() {
+  test('sensor snapshot health reports invalid or missing measurements', () {
+    final complete = SensorData.fromJson(readingJson());
+    expect(complete.hasCompleteValidSnapshot, isTrue);
+    expect(complete.unavailableParameterCount, 0);
+
+    final missing = SensorData.fromJson({});
+    expect(missing.hasCompleteValidSnapshot, isFalse);
+    expect(missing.unavailableParameterCount, 6);
+
+    final invalid = SensorData.fromJson(
+      readingJson()
+        ..['airHumidity'] = 101
+        ..['ph'] = 15
+        ..['sensorErrors'] = {'ds18b20Error': true},
+    );
+    expect(invalid.hasValidAirHumidity, isFalse);
+    expect(invalid.hasValidPh, isFalse);
+    expect(invalid.hasValidWaterTemperature, isFalse);
+    expect(invalid.unavailableParameterCount, 3);
+    expect(invalid.hasCompleteValidSnapshot, isFalse);
+  });
+
   test(
     'TDS parser distinguishes absent, malformed, nonfinite, error, and real zero',
     () {

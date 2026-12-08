@@ -65,7 +65,11 @@ void main() {
       nav.onTap(3);
       await tester.pump();
       expect(
-        find.text('System Configuration & Diagnostics').hitTestable(),
+        find
+            .text(
+              'Manage your account, appearance, and hydroponic target thresholds.',
+            )
+            .hitTestable(),
         findsOneWidget,
       );
       provider.toggleThemeMode();
@@ -102,7 +106,9 @@ void main() {
       await tester.pump();
       expect(
         find
-            .text('Waiting for sensor data from Firebase and the ESP32.')
+            .text(
+              'Sign in with an authorized account to stream live sensor readings from Firebase.',
+            )
             .hitTestable(),
         findsOneWidget,
       );

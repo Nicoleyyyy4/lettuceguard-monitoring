@@ -376,7 +376,7 @@ class DeepSeekAiService {
           'growDay': growDay,
           'estimatedDaysToHarvest': daysToHarvest ?? 0,
         },
-      if (recentTrend != null) 'recentTrend': recentTrend,
+      'recentTrend': ?recentTrend,
     };
   }
 

@@ -6,7 +6,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Security rules migration tests failed' }
 $env:LG_RUN_EMULATOR_TESTS = 'true'
 try {
     & flutter test --no-pub test/secure_rtdb_migration_test.dart
-    if ($LASTEXITCODE -ne 0) { throw 'Actual Flutter PATCH emulator test failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'Flutter emulator rules test failed' }
 } finally {
     Remove-Item Env:LG_RUN_EMULATOR_TESTS -ErrorAction SilentlyContinue
 }

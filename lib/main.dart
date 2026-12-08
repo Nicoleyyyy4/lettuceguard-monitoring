@@ -248,6 +248,7 @@ class _LettuceGuardAppState extends State<LettuceGuardApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sensorProvider.setAlertsForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed && !_notificationsAvailable) {
       unawaited(_retryNotificationSetup());
     }

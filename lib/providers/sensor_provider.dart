@@ -12,6 +12,7 @@ import '../services/mock_sensor_service.dart';
 import '../utils/constants.dart';
 import '../models/temperature_level.dart';
 import '../services/temperature_alert_service.dart';
+import '../services/alert_sound_service.dart';
 
 enum LiveSensorSource { firebase, esp32 }
 
@@ -21,6 +22,8 @@ class SensorProvider extends ChangeNotifier {
   final DeepSeekAiService _deepSeekService;
   final MockSensorService _mockService = MockSensorService();
   final TemperatureAlertConfig temperatureConfig;
+  final AlertSoundService alertSound;
+  final Map<String, AlertModel> _systemPending = {};
   final DateTime Function() _clock;
   final Stream<SensorData>? _sensorStreamOverride;
   late TemperatureAlertService _temperature;
@@ -31,6 +34,7 @@ class SensorProvider extends ChangeNotifier {
   String? _temperatureSyncError;
   Timer? _temperatureWatchdog;
   String? _lastTemperatureProblem;
+  DateTime? _lastSystemReadingTime;
 
   StreamSubscription<SensorData>? _subscription;
   Timer? _wifiPollTimer; // Timer for ESP32 Wi-Fi HTTP polling
@@ -78,13 +82,15 @@ class SensorProvider extends ChangeNotifier {
     String? initialEsp32Url,
     FirebaseService? firebaseService,
     DeepSeekAiService? deepSeekService,
+    AlertSoundService? alertSoundService,
     String? initialDeepSeekApiKey,
     bool initialDemoMode = false,
     LiveSensorSource? initialLiveSource,
     this.temperatureConfig = const TemperatureAlertConfig(),
     DateTime Function()? clock,
     Stream<SensorData>? sensorStreamOverride,
-  }) : _clock = clock ?? DateTime.now,
+  }) : alertSound = alertSoundService ?? AlertSoundService(clock: clock),
+       _clock = clock ?? DateTime.now,
        _sensorStreamOverride = sensorStreamOverride,
        _deepSeekService =
            deepSeekService ??
@@ -113,6 +119,7 @@ class SensorProvider extends ChangeNotifier {
     _resetTemperatureState();
     _init();
     _temperatureWatchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      _updateAlertSound();
       final problem = temperatureDataProblem;
       if (_lastTemperatureProblem != problem) {
         _lastTemperatureProblem = problem;
@@ -144,7 +151,8 @@ class SensorProvider extends ChangeNotifier {
       _aiInterpretation ?? _savedAiInterpretations['live'];
   bool get isAiLoading => _isAiLoading;
   String? get aiError => _aiError;
-  AiInterpretationResult? get historyAiInterpretation => _historyAiInterpretation;
+  AiInterpretationResult? get historyAiInterpretation =>
+      _historyAiInterpretation;
   bool get isHistoryAiLoading => _isHistoryAiLoading;
   String? get historyAiError => _historyAiError;
   String? get historyAiPeriodLabel => _historyAiPeriodLabel;
@@ -154,12 +162,15 @@ class SensorProvider extends ChangeNotifier {
   DateTime get plantingDate => _plantingDate;
   int get growDay =>
       (_clock().difference(_plantingDate).inDays + 1).clamp(1, 90);
-  int get daysToHarvest => (targetHarvestDays - growDay).clamp(0, targetHarvestDays);
+  int get daysToHarvest =>
+      (targetHarvestDays - growDay).clamp(0, targetHarvestDays);
   double get harvestProgress => (growDay / targetHarvestDays).clamp(0.0, 1.0);
   int get cropHealthScore {
     if (!_currentData.hasValidTimestamp) return 0;
     var score = 100;
-    if (_currentData.hasSensorError) score -= 18 * _currentData.activeErrorCount;
+    if (_currentData.hasSensorError) {
+      score -= 18 * _currentData.activeErrorCount;
+    }
     if (_currentData.isAirTempOutOfRange) score -= 12;
     if (_currentData.isAirHumidityOutOfRange) score -= 8;
     if (_currentData.isWaterTempOutOfRange) score -= 15;
@@ -173,6 +184,7 @@ class SensorProvider extends ChangeNotifier {
     _plantingDate = DateTime(date.year, date.month, date.day);
     notifyListeners();
   }
+
   AiInterpretationResult? savedForecastFor(bool isMonthly) =>
       savedAiInterpretationFor(isMonthly ? 'forecast_30d' : 'forecast_7d');
   int get currentHistoryLimit => _currentHistoryLimit;
@@ -182,6 +194,7 @@ class SensorProvider extends ChangeNotifier {
     final safeKey = periodKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     return _savedAiInterpretations[safeKey];
   }
+
   MockSensorService get mockService => _mockService;
   bool get isHistoryLoading => _isHistoryLoading;
   String? get historyError => _historyError;
@@ -206,7 +219,15 @@ class SensorProvider extends ChangeNotifier {
       ? 'Sensor connection unavailable; recovery cannot be confirmed.'
       : _temperature.validationProblem(_currentData, _clock());
   bool get hasPendingTemperatureSync =>
-      !_isDemoMode && _temperaturePending.isNotEmpty;
+      !_isDemoMode &&
+      (_temperaturePending.isNotEmpty ||
+          _systemPending.isNotEmpty ||
+          _alerts.any(
+            (a) =>
+                a.isTemperatureAlert &&
+                !a.isDemo &&
+                !_persistedTemperatureIds.contains(a.id),
+          ));
 
   void _resetTemperatureState() {
     _temperature = TemperatureAlertService(
@@ -215,11 +236,13 @@ class SensorProvider extends ChangeNotifier {
       isDemo: _isDemoMode,
     );
     _temperaturePending.clear();
+    _systemPending.clear();
     _persistedTemperatureIds.clear();
     _temperatureRestored = false;
     _temperatureFlushing = false;
     _temperatureSyncError = null;
     _lastTemperatureProblem = null;
+    _lastSystemReadingTime = null;
   }
 
   void _upsertTemperature(AlertModel? event) {
@@ -236,14 +259,17 @@ class SensorProvider extends ChangeNotifier {
     final before = _temperature.version;
     _upsertTemperature(_temperature.apply(operation));
     if (!_isDemoMode && _temperature.version != before) {
-      _temperaturePending.add(operation);
+      // Readings drive local detection only; canonical writes belong to Worker.
+      if (operation.kind == 'acknowledge' || operation.kind == 'presented') {
+        _temperaturePending.add(operation);
+      }
       unawaited(syncTemperatureAlerts());
     }
   }
 
   void acknowledgeTemperatureAlert(String id, {int? priority}) {
     final waterIndex = _alerts.indexWhere(
-      (alert) => alert.id == id && alert.isWaterTemperatureAlert,
+      (alert) => alert.id == id && alert.alertType != 'air_temperature',
     );
     if (waterIndex >= 0) {
       final alert = _alerts[waterIndex];
@@ -258,12 +284,23 @@ class SensorProvider extends ChangeNotifier {
           ],
         );
       }
+      if (!_isDemoMode) {
+        _systemPending[id] = alert;
+        unawaited(syncTemperatureAlerts());
+      }
+      _updateAlertSound();
       notifyListeners();
       return;
     }
     _applyTemperature(
-      TemperatureOperation.action('acknowledge', id, priority, _clock()),
+      TemperatureOperation.action(
+        'acknowledge',
+        id,
+        priority ?? _temperature.latestEvent?.peakPriority,
+        _clock(),
+      ),
     );
+    _updateAlertSound();
     notifyListeners();
   }
 
@@ -298,19 +335,34 @@ class SensorProvider extends ChangeNotifier {
   }
 
   void _adoptTemperatureState(Map<String, dynamic> state) {
-    _temperature = TemperatureAlertService.fromJson(
+    if (state.isEmpty) return;
+    final remote = TemperatureAlertService.fromJson(
       state,
       config: temperatureConfig,
       deviceId: _firebaseService.deviceId,
     );
-    _alerts.removeWhere(
-      (a) => a.isTemperatureAlert && !_persistedTemperatureIds.contains(a.id),
-    );
+    final local = _temperature;
+    if (local.lastReadingTime == null ||
+        (remote.lastReadingTime != null &&
+            !remote.lastReadingTime!.isBefore(local.lastReadingTime!))) {
+      _temperature = remote;
+    } else if (remote.latestEvent?.id == local.latestEvent?.id &&
+        remote.latestEvent?.isAcknowledged == true &&
+        remote.latestEvent!.peakPriority == local.latestEvent!.peakPriority) {
+      local.apply(
+        TemperatureOperation.action(
+          'acknowledge',
+          local.latestEvent!.id,
+          local.latestEvent!.peakPriority,
+          remote.latestEvent!.acknowledgedAt ?? _clock(),
+        ),
+      );
+    }
     _upsertTemperature(_temperature.latestEvent);
-    // Rebase unsent operations onto the latest server state after a concurrent write.
     for (final pending in _temperaturePending) {
       _upsertTemperature(_temperature.apply(pending));
     }
+    _updateAlertSound();
   }
 
   Future<void> syncTemperatureAlerts() async {
@@ -322,12 +374,24 @@ class SensorProvider extends ChangeNotifier {
       if (!_temperatureRestored) {
         final state = await service.loadTemperatureState();
         final events = await service.fetchTemperatureAlerts();
+        final systemEvents = await service.fetchSystemAlerts();
         if (_disposed || generation != _sourceGeneration) return;
         for (final event in events.where(
           (a) => a.isTemperatureAlert && !a.isDemo,
         )) {
           _persistedTemperatureIds.add(event.id);
           _upsertTemperature(event);
+        }
+        for (final event in systemEvents) {
+          // Local confirmation owns foreground alarms. Import history and merge
+          // matching backend acknowledgment/recovery without inventing readings.
+          final index = _alerts.indexWhere((a) => a.id == event.id);
+          if (index < 0) {
+            if (event.isResolved) _alerts.add(event);
+          } else if (!_systemPending.containsKey(event.id) &&
+              event.revision > _alerts[index].revision) {
+            _alerts[index] = event;
+          }
         }
         _adoptTemperatureState(state);
         _temperatureRestored = true;
@@ -337,26 +401,43 @@ class SensorProvider extends ChangeNotifier {
           );
         }
       }
-      while (_temperaturePending.isNotEmpty) {
-        final operation = _temperaturePending.first;
+      for (final operation in _temperaturePending.toList()) {
         final state = await service.applyTemperatureOperation(
           operation,
           config: temperatureConfig,
         );
         if (_disposed || generation != _sourceGeneration) return;
-        _temperaturePending.removeAt(0);
         final raw = state['latestEvent'];
-        if (raw is Map) _persistedTemperatureIds.add(raw['id'] as String);
+        if (raw is Map) {
+          _persistedTemperatureIds.add(raw['id'] as String);
+          final confirmed =
+              raw['id'] == operation.eventId &&
+              (operation.kind == 'acknowledge'
+                  ? raw['isAcknowledged'] == true &&
+                        raw['peakPriority'] == operation.priority
+                  : (raw['presentedPriority'] as num? ?? 0) >=
+                        (operation.priority ?? 1));
+          if (confirmed) _temperaturePending.remove(operation);
+        }
         _adoptTemperatureState(state);
       }
-      _temperatureSyncError = null;
-    } catch (_) {
+      for (final entry in _systemPending.entries.toList()) {
+        await service.acknowledgeSystemAlert(entry.value);
+        if (_disposed || generation != _sourceGeneration) return;
+        _systemPending.remove(entry.key);
+      }
+      _temperatureSyncError = hasPendingTemperatureSync
+          ? 'Temperature alerts are not synchronized. Local alerts remain active; backend confirmation is pending. Check the monitor configuration. Pending changes will retry while the app stays open.'
+          : null;
+    } catch (error) {
+      service.logAlertSyncFailure(error);
       if (_disposed || generation != _sourceGeneration) return;
       _temperatureSyncError =
           'Temperature alerts are not synchronized. Check sign-in, Firebase URL, connection, and device permissions. Pending changes will retry while the app stays open.';
     } finally {
       if (!_disposed && generation == _sourceGeneration) {
         _temperatureFlushing = false;
+        _updateAlertSound();
         notifyListeners();
       }
     }
@@ -369,6 +450,7 @@ class SensorProvider extends ChangeNotifier {
       _currentData = SensorData.fromJson({});
       _isConnected = false;
       _temperature.invalidate();
+      _updateAlertSound();
       _startDataStream();
     }
     notifyListeners();
@@ -460,6 +542,7 @@ class SensorProvider extends ChangeNotifier {
 
   void _sensorUnavailable() {
     _isConnected = false;
+    _updateAlertSound();
     _applyTemperature(
       TemperatureOperation.action('unavailable', null, null, _clock()),
     );
@@ -593,10 +676,17 @@ class SensorProvider extends ChangeNotifier {
 
     _applyTemperature(TemperatureOperation.reading(data, _clock()));
     _evaluateSystemAlerts(data);
+    _updateAlertSound();
     notifyListeners();
   }
 
   void _evaluateSystemAlerts(SensorData data) {
+    if (!_fresh(data) ||
+        (_lastSystemReadingTime != null &&
+            !data.timestamp.isAfter(_lastSystemReadingTime!))) {
+      return;
+    }
+    _lastSystemReadingTime = data.timestamp;
     if (data.dht22Error) {
       _addAlertIfNotExist(
         id: 'err_dht22',
@@ -663,52 +753,131 @@ class SensorProvider extends ChangeNotifier {
       _resolveAlert('err_adc');
     }
 
-    if (data.isPhOutOfRange) {
-      _addAlertIfNotExist(
-        id: 'warn_ph_range',
-        title: 'pH Out of Optimal Range',
-        message:
-            'Current pH (${data.ph}) is outside optimal 5.5 - 6.5 range for lettuce.',
-        source: 'pH Level',
-        severity: AlertSeverity.warning,
-      );
-    } else {
-      _resolveAlert('warn_ph_range');
-    }
-
+    _rangeAlert(
+      data,
+      'ph_range',
+      'pH Out of Optimal Range',
+      'pH Level',
+      data.hasValidPh,
+      data.isPhOutOfRange,
+      '${data.ph} (configured range 5.5-6.5)',
+    );
+    _rangeAlert(
+      data,
+      'air_humidity',
+      'Air Humidity Warning',
+      'DHT22',
+      data.hasValidAirHumidity,
+      data.isAirHumidityOutOfRange,
+      '${data.airHumidity}% (configured range 50-70%)',
+    );
+    _rangeAlert(
+      data,
+      'tds_range',
+      'TDS Out of Optimal Range',
+      'TDS / EC Meter',
+      data.hasValidTds && !data.adcSaturation && data.tds <= 3000,
+      data.isTdsOutOfRange,
+      '${data.tds} ppm (configured range 560-840 ppm)',
+    );
+    _rangeAlert(
+      data,
+      'water_level',
+      'Low Water Level',
+      'Water Level',
+      data.hasValidWaterLevel,
+      data.isWaterLevelLow,
+      '${data.waterLevelPct}% (minimum 25%)',
+    );
     _updateWaterTemperatureAlert(data);
+    _rangeAlert(
+      data,
+      'water_temperature',
+      'Water Temp Warning',
+      'Water Temp',
+      data.hasValidWaterTemperature,
+      data.waterTemperature < 18 ||
+          (data.waterTemperature > 22 && data.waterTemperature < 23),
+      '${data.waterTemperature} C (configured range 18-22 C)',
+    );
+  }
 
-    if (data.isWaterTempOutOfRange && data.waterTemperature < 23.0) {
-      _addAlertIfNotExist(
-        id: 'warn_wtemp_range',
-        title: 'Water Temp Warning',
-        message:
-            'Nutrient water temperature (${data.waterTemperature}°C) outside optimal 18-22°C range.',
-        source: 'Water Temp',
-        severity: AlertSeverity.warning,
-      );
-    } else {
-      _resolveAlert('warn_wtemp_range');
-    }
+  bool _fresh(SensorData data) =>
+      data.hasValidTimestamp &&
+      !data.timestampFromHistoryKey &&
+      data.timestamp.difference(_clock()) <= const Duration(seconds: 5) &&
+      _clock().difference(data.timestamp) <= temperatureConfig.maxAge;
 
-    if (data.isWaterLevelLow) {
-      _addAlertIfNotExist(
-        id: 'warn_water_low',
-        title: 'Low Water Level',
-        message:
-            'Reservoir water level is low (${data.waterLevelPct}%). Refill nutrient solution.',
-        source: 'Water Level',
-        severity: AlertSeverity.warning,
+  void _rangeAlert(
+    SensorData data,
+    String type,
+    String title,
+    String source,
+    bool valid,
+    bool abnormal,
+    String message,
+  ) {
+    if (!_fresh(data) || !valid) return;
+    final index = _alerts.indexWhere(
+      (a) =>
+          a.alertType == type &&
+          !a.isResolved &&
+          (type != 'water_temperature' || a.severity == AlertSeverity.warning),
+    );
+    if (abnormal && index < 0) {
+      _alerts.insert(
+        0,
+        AlertModel(
+          id: '${type}_${data.timestamp.millisecondsSinceEpoch}',
+          title: title,
+          message: message,
+          sensorSource: source,
+          severity: AlertSeverity.warning,
+          timestamp: _clock(),
+          deviceId: _firebaseService.deviceId,
+          alertType: type,
+          readingTimestamp: data.timestamp,
+          isDemo: _isDemoMode,
+          revision: 1,
+          peakPriority: 1,
+          transitions: [
+            {'kind': 'started', 'at': _clock().millisecondsSinceEpoch},
+          ],
+        ),
       );
-    } else {
-      _resolveAlert('warn_water_low');
+    } else if (!abnormal && index >= 0) {
+      final event = _alerts[index];
+      _alerts[index] = AlertModel.fromJson({
+        ...event.toJson(),
+        'isResolved': true,
+        'status': 'resolved',
+        'resolvedAt': data.timestamp.millisecondsSinceEpoch,
+        'revision': event.revision + 1,
+        'transitions': [
+          ...event.transitions,
+          {'kind': 'resolved', 'at': data.timestamp.millisecondsSinceEpoch},
+        ],
+      }, event.id);
     }
+  }
+
+  void _updateAlertSound() {
+    alertSound.update(
+      events: _alerts,
+      reading: _currentData,
+      isReal: !_isDemoMode,
+      connected: _isConnected,
+    );
+  }
+
+  void setAlertsForeground(bool foreground) {
+    alertSound.setForeground(foreground);
+    _updateAlertSound();
   }
 
   void _updateWaterTemperatureAlert(SensorData data) {
     final now = _clock();
-    if (data.ds18b20Error ||
-        !data.waterTemperature.isFinite ||
+    if (!data.hasValidWaterTemperature ||
         !data.hasValidTimestamp ||
         data.timestampFromHistoryKey ||
         data.timestamp.difference(now) > const Duration(seconds: 5) ||
@@ -721,7 +890,13 @@ class SensorProvider extends ChangeNotifier {
     );
 
     if (data.waterTemperature >= LettuceGuardConstants.waterPumpStartTemp) {
-      if (activeIndex >= 0) return;
+      if (activeIndex >= 0) {
+        if (_alerts[activeIndex].severity == AlertSeverity.critical) return;
+        _alerts[activeIndex] = _alerts[activeIndex].copyWith(
+          isResolved: true,
+          revision: _alerts[activeIndex].revision + 1,
+        );
+      }
       final at = data.timestamp;
       final pumpMessage = data.waterPumpActive
           ? 'The automatic circulation pump is running and will stop at 22°C.'
@@ -770,7 +945,8 @@ class SensorProvider extends ChangeNotifier {
     }
 
     if (data.waterTemperature <= LettuceGuardConstants.waterPumpStopTemp &&
-        activeIndex >= 0) {
+        activeIndex >= 0 &&
+        _alerts[activeIndex].severity == AlertSeverity.critical) {
       final alert = _alerts[activeIndex];
       final at = data.timestamp;
       _alerts[activeIndex] = AlertModel(
@@ -866,6 +1042,7 @@ class SensorProvider extends ChangeNotifier {
         : [];
     _currentData = value ? SensorData.mock() : SensorData.fromJson({});
     _resetTemperatureState();
+    _updateAlertSound();
     _startDataStream();
     notifyListeners();
   }
@@ -1098,6 +1275,7 @@ class SensorProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    alertSound.dispose();
     _sourceGeneration++;
     _subscription?.cancel();
     _wifiPollTimer?.cancel();

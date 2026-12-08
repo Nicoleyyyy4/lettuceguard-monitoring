@@ -19,7 +19,6 @@ class TemperatureRig {
   TemperatureRig({
     TemperatureFirebaseFixture? firebase,
     bool useFirebasePolling = false,
-    bool simulateClientDetector = false,
   }) : firebase = firebase ?? TemperatureFirebaseFixture() {
     provider = SensorProvider(
       initialEsp32Url: '',
@@ -29,8 +28,6 @@ class TemperatureRig {
       firebaseService: this.firebase.service(),
       clock: () => now,
       sensorStreamOverride: useFirebasePolling ? null : samples.stream,
-      enableClientAlertSimulationForTests:
-          !useFirebasePolling || simulateClientDetector,
     );
   }
   final TemperatureFirebaseFixture firebase;
@@ -113,11 +110,7 @@ void main() {
     'Firebase current polling supplies real timestamped samples to the detector',
     (tester) async {
       final firebase = TemperatureFirebaseFixture();
-      final rig = TemperatureRig(
-        firebase: firebase,
-        useFirebasePolling: true,
-        simulateClientDetector: true,
-      );
+      final rig = TemperatureRig(firebase: firebase, useFirebasePolling: true);
       await tester.pumpWidget(rig.host());
       await tester.pump();
       for (var i = 0; i < 3; i++) {
@@ -132,7 +125,7 @@ void main() {
       expect(rig.provider.liveSource, LiveSensorSource.firebase);
       expect(rig.provider.temperatureLevel, TemperatureLevel.critical);
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(firebase.events, hasLength(1));
+      expect(firebase.events, isEmpty);
       expect(
         firebase.requests
             .where((r) => r.url.path.endsWith('/current.json'))
@@ -280,7 +273,7 @@ void main() {
     },
   );
   testWidgets(
-    'unsynchronized production events warn locally then persist on retry',
+    'unsynchronized local events remain pending until backend confirmation',
     (tester) async {
       final firebase = TemperatureFirebaseFixture()..offline = true;
       final rig = TemperatureRig(firebase: firebase);
@@ -296,9 +289,9 @@ void main() {
       firebase.offline = false;
       await rig.provider.syncTemperatureAlerts();
       await tester.pumpAndSettle();
-      expect(firebase.events, hasLength(1));
-      expect(rig.provider.temperatureSyncError, isNull);
-      expect(rig.provider.hasPendingTemperatureSync, isFalse);
+      expect(firebase.events, isEmpty);
+      expect(rig.provider.temperatureSyncError, isNotNull);
+      expect(rig.provider.hasPendingTemperatureSync, isTrue);
     },
   );
   testWidgets('popup is responsive on a narrow screen', (tester) async {

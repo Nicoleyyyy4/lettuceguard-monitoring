@@ -127,6 +127,45 @@ test("revoked assignments and removed registrations cannot receive queued notifi
   }
 });
 
+test("background payloads use versioned channels and matching original audible resources", async () => {
+  for (const severity of ['warning', 'critical', 'emergency']) {
+    const log = [];
+    const mock = makeRtdb(log);
+    mock.values.set('deviceUsers/lettuceguard_node_01', { assigned: true });
+    mock.values.set('users/assigned/fcmTokens/key', { fid: 'installation' });
+    const { monitor, config } = await authorizedMonitor(mock.fetcher);
+    await monitor.beginDelivery(config, 'test-access', { id: severity, revision: 1,
+      deviceId: config.deviceId, severity, title: 'test', message: 'test' });
+    await monitor.resumePendingDelivery(config, 'test-access');
+    const sent = log.find((entry) => entry.url.startsWith('https://fcm.googleapis.com/')).body.message;
+    assert.equal(sent.android.notification.channel_id, `lettuceguard_${severity}_alerts_v2`);
+    assert.equal(sent.android.notification.sound, `lg_${severity}`);
+    assert.equal(sent.android.notification.default_vibrate_timings, true);
+    assert.match(sent.android.ttl, /^([1-9]|[12][0-9]|30)s$/);
+  }
+});
+
+test('expired, recovered and acknowledged queued alarms never reach FCM', async () => {
+  for (const reason of ['expired', 'resolved', 'acknowledged']) {
+    const log = [];
+    const mock = makeRtdb(log);
+    mock.values.set('deviceUsers/lettuceguard_node_01', { assigned: true });
+    mock.values.set('users/assigned/fcmTokens/key', { fid: 'installation' });
+    const { monitor, config, storage } = await authorizedMonitor(mock.fetcher);
+    const alert = { id: reason, revision: 1, deviceId: config.deviceId,
+      alertType: 'air_temperature', severity: 'critical', title: 'test', message: 'test',
+      readingTimestamp: Date.now() - (reason === 'expired' ? 31000 : 0) };
+    mock.values.set(`devices/${config.deviceId}/alerts/air_temperature/events/${reason}`,
+      { ...alert, isResolved: reason === 'resolved', isAcknowledged: reason === 'acknowledged' });
+    await monitor.beginDelivery(config, 'test-access', alert);
+    await monitor.resumePendingDelivery(config, 'test-access');
+    assert.equal(log.filter((entry) => entry.url.startsWith('https://fcm.googleapis.com/')).length, 0);
+    assert.equal(await storage.get('pending_fcm_delivery_v1'), undefined);
+    assert.equal(mock.values.get(`devices/${config.deviceId}/alerts/notificationReceipts/${reason}_1`).status,
+      reason === 'expired' ? 'expired' : 'cancelled');
+  }
+});
+
 test("registration contents cannot redirect invalid-token cleanup to another user", async () => {
   const log = [];
   const mock = makeRtdb(log);
@@ -328,7 +367,7 @@ test("polls every fresh reading, keeps detector confirmations, and delivers one 
     calls: fetchLog.map(({ url, method }) => `${method} ${new URL(url).pathname}`),
   }));
   assert.equal(sent[0].body.message.fid, "installation-id");
-  assert.equal(sent[0].body.message.android.notification.channel_id, "lettuceguard_warning_alerts_v1");
+  assert.equal(sent[0].body.message.android.notification.channel_id, "lettuceguard_warning_alerts_v2");
   assert.equal(sent[0].body.message.android.notification.tag, `${state.latestEvent.id}_1`);
   assert.equal(sent[0].body.message.data.notificationId, `${state.latestEvent.id}_1`);
   assert.equal(sent[0].body.message.android.notification.default_vibrate_timings, true);

@@ -16,10 +16,7 @@ void main() {
         await tester.pumpWidget(historyHost(provider, const HistoryScreen()));
         await selectParameter(tester, param.name);
         expect(find.text(param.chartTitle), findsOneWidget);
-        expect(
-          find.text('Recent Activity Log • ${param.title}'),
-          findsOneWidget,
-        );
+        expect(find.text('Activity Log • ${param.title}'), findsOneWidget);
         final primary = tester.widget<Text>(
           find.byKey(const ValueKey('activity-reading-0')),
         );
@@ -78,10 +75,7 @@ void main() {
       await tester.pump();
       expect(find.text('TDS: 811 ppm'), findsOneWidget);
       expect(find.text('pH: 6.06'), findsNothing);
-      expect(
-        find.textContaining('Latest 100 stored snapshots by key'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('up to 1000 latest records'), findsOneWidget);
     },
   );
 
@@ -160,28 +154,26 @@ void main() {
     },
   );
 
-  testWidgets('mobile layout distinguishes 15 visible entries from 20 loaded', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final provider = HistoryFixture(
-      List.generate(
-        20,
-        (i) => SensorData.fromJson(
-          readingJson(time: DateTime(2026, 11, 23, 8, i)),
+  testWidgets(
+    'mobile layout caps visible entries at 50 while retaining all 60 loaded records',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final provider = HistoryFixture(
+        List.generate(
+          60,
+          (i) => SensorData.fromJson(
+            readingJson(time: DateTime(2026, 11, 23, 8, i)),
+          ),
         ),
-      ),
-    );
-    await tester.pumpWidget(historyHost(provider, const HistoryScreen()));
-    await selectParameter(tester, 'tds');
-    expect(
-      find.textContaining('Showing 15 of 20 loaded entries'),
-      findsOneWidget,
-    );
-    expect(find.byType(ListTile), findsNWidgets(15));
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await tester.pumpWidget(historyHost(provider, const HistoryScreen()));
+      await selectParameter(tester, 'tds');
+      expect(find.textContaining('Showing 50 of 60 entries'), findsOneWidget);
+      expect(find.byType(ListTile), findsNWidgets(50));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
